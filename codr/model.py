@@ -33,7 +33,6 @@ class State:
     progress: int = 0
     active_seconds: float = 0.0
     keys: int = 0
-    saves: int = 0
     theme: int = 0
     long_goal: int = 0
     long_view: int = 0
@@ -131,7 +130,6 @@ class Game:
         self.last_tick = now
         self.last_activity = -math.inf
         self.last_seen = -math.inf
-        self.saved_at = -math.inf
         self.shipped_at = -math.inf
         self.session_seconds = 0.0
         self.paused = False
@@ -209,23 +207,19 @@ class Game:
         return True
 
     def receive(self, event):
-        if not isinstance(event, dict) or set(event) != {"v", "keys", "saves"}:
+        if not isinstance(event, dict) or set(event) != {"v", "keys"}:
             return False
         if type(event["v"]) is not int or event["v"] != 1:
             return False
-        if any(type(event[k]) is not int or not 0 <= event[k] <= limit
-               for k, limit in (("keys", 1000), ("saves", 100))):
+        if type(event["keys"]) is not int or not 0 <= event["keys"] <= 1000:
             return False
         now = self.clock()
         self.last_seen = now
         if self.paused:
             return True
         self.state.keys += event["keys"]
-        self.state.saves += event["saves"]
-        if event["keys"] or event["saves"]:
+        if event["keys"]:
             self.last_activity = now
-        if event["saves"]:
-            self.saved_at = now
         before = self.long_progress
         # Long-term goals use actual presses. Tool upgrades never shorten them.
         self.state.long_progress[self.state.long_goal] = min(self.long_goal.target, before + event["keys"])

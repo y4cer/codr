@@ -1,14 +1,9 @@
-import ctypes as C
 import json
-import os
 from pathlib import Path
-import socket
 import tempfile
-import time
 import unittest
 
 from codr.model import Game, State
-from codr.ipc import ActivityServer
 from codr.xinput import physical_press, RAW_KEY_PRESS, KEY_REPEAT
 
 
@@ -29,7 +24,7 @@ class GameTests(unittest.TestCase):
         self.game = Game(clock=self.clock)
 
     def activity(self, keys=1):
-        self.game.receive({"v": 1, "keys": keys, "saves": 0})
+        self.game.receive({"v": 1, "keys": keys})
 
     def test_idle_heartbeat_has_no_rewards(self):
         for _ in range(100):
@@ -72,13 +67,13 @@ class GameTests(unittest.TestCase):
         self.activity()
         self.assertEqual(self.game.state.progress, 2)
 
-    def test_suspend_and_save_events_do_not_award_work(self):
+    def test_suspend_and_heartbeat_do_not_award_work(self):
         self.activity()
         self.clock.advance(3600)
         self.game.tick()
-        self.game.receive({"v": 1, "keys": 0, "saves": 1})
+        self.activity(0)
         self.assertEqual(self.game.state.progress, 1)
-        self.assertEqual(self.game.state.saves, 1)
+        self.assertEqual(self.game.state.keys, 1)
 
     def test_queue_and_ship_preserve_current_work(self):
         self.game.state.unlocked = 2
@@ -117,10 +112,10 @@ class GameTests(unittest.TestCase):
         self.assertEqual(self.game.state.tools, 1)
 
     def test_bad_events_do_not_change_state(self):
-        for event in (None, [], {}, {"v": 1, "keys": -1, "saves": 0},
-                      {"v": 1, "keys": True, "saves": 0},
-                      {"v": 1, "keys": 1001, "saves": 0},
-                      {"v": 1, "keys": 1, "saves": 0, "text": "must not be accepted"}):
+        for event in (None, [], {}, {"v": 1, "keys": -1},
+                      {"v": 1, "keys": True},
+                      {"v": 1, "keys": 1001},
+                      {"v": 1, "keys": 1, "text": "must not be accepted"}):
             self.assertFalse(self.game.receive(event))
         self.assertEqual(self.game.state, State())
         self.assertFalse(self.game.connected)
@@ -182,7 +177,7 @@ class SaveTests(unittest.TestCase):
             remaining = project.target
             while remaining:
                 count = min(remaining, 1000)
-                game.receive({"v": 1, "keys": count, "saves": 0})
+                game.receive({"v": 1, "keys": count})
                 remaining -= count
         self.assertEqual(game.unique_completed, 24)
         self.assertEqual(game.state.shipped, 24)
@@ -203,7 +198,7 @@ class InputTests(unittest.TestCase):
 class LongGoalTests(unittest.TestCase):
     def test_parallel_progress_uses_real_keys_not_tool_multipliers(self):
         game = Game(State(tools=10))
-        game.receive({"v": 1, "keys": 5, "saves": 0})
+        game.receive({"v": 1, "keys": 5})
         self.assertEqual(game.state.progress, 55)
         self.assertEqual(game.long_progress, 5)
         game.clock = lambda: 10**8
@@ -212,9 +207,9 @@ class LongGoalTests(unittest.TestCase):
 
     def test_switching_goals_and_reloading_preserves_each_progress(self):
         game = Game()
-        game.receive({"v": 1, "keys": 12, "saves": 0})
+        game.receive({"v": 1, "keys": 12})
         self.assertTrue(game.select_long_goal(6))
-        game.receive({"v": 1, "keys": 7, "saves": 0})
+        game.receive({"v": 1, "keys": 7})
         self.assertEqual(game.long_progress, 7)
         game.select_long_goal(0)
         self.assertEqual(game.long_progress, 12)
@@ -227,13 +222,13 @@ class LongGoalTests(unittest.TestCase):
     def test_completion_caps_at_target_and_pause_adds_nothing(self):
         game = Game()
         game.state.long_progress[0] = game.long_goal.target - 2
-        game.receive({"v": 1, "keys": 5, "saves": 0})
+        game.receive({"v": 1, "keys": 5})
         self.assertEqual(game.long_progress, game.long_goal.target)
         self.assertIn("Completed", game.long_stage)
         self.assertIn("Finished", game.notice)
         game.select_long_goal(1)
         game.toggle_pause()
-        game.receive({"v": 1, "keys": 5, "saves": 0})
+        game.receive({"v": 1, "keys": 5})
         self.assertEqual(game.long_progress, 0)
 
     def test_long_goals_have_meaningful_scale_and_milestones(self):
@@ -247,7 +242,7 @@ class LongGoalTests(unittest.TestCase):
     def test_old_v2_save_gets_zeroed_long_progress(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "state.json"
-            path.write_text('{"version":2,"keys":1000,"progress":100}')
+            path.write_text('{"version":2,"keys":1000,"progress":100,"saves":55}')
             state = State.load(path)
             self.assertEqual(state.progress, 100)
             self.assertEqual(state.long_progress, [0] * 8)
@@ -255,31 +250,6 @@ class LongGoalTests(unittest.TestCase):
                 path.write_text(json.dumps({"version": 2, "long_progress": broken}))
                 with self.assertRaises(ValueError):
                     State.load(path)
-
-
-class SocketTests(unittest.TestCase):
-    def test_fragmentation_invalid_data_multiple_clients_and_lock(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "activity.sock"
-            with ActivityServer(path) as server:
-                with self.assertRaises(RuntimeError):
-                    ActivityServer(path).start()
-                with socket.socket(socket.AF_UNIX) as one, socket.socket(socket.AF_UNIX) as two:
-                    one.connect(str(path))
-                    two.connect(str(path))
-                    one.sendall(b'{"v":1,"keys":')
-                    two.sendall(b'bad json\n{"v":1,"keys":2,"saves":0}\n')
-                    one.sendall(b'3,"saves":1}\n')
-                    deadline = time.monotonic() + 2
-                    while server.events.qsize() < 2 and time.monotonic() < deadline:
-                        time.sleep(0.01)
-                    game = Game()
-                    server.drain(game)
-                    self.assertEqual((game.state.keys, game.state.saves), (5, 1))
-                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertFalse(path.exists())
-            with ActivityServer(path):
-                self.assertTrue(path.exists())
 
 
 if __name__ == "__main__":

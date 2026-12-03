@@ -281,7 +281,7 @@ class Renderer:
                 self.button(ctx, "pomo_skip", "", 354, y+44, 36, 32, icon="skip", hint="Skip this break")
         self.progress_bar(ctx, 32, y+height-8, 356, s.duration-math.ceil(s.remaining), s.duration, 3, accent)
 
-    def draw(self, ctx, game, t, compact=False, source="X11", demo=False):
+    def draw(self, ctx, game, t, compact=False, demo=False):
         self.buttons, self.tooltips = {}, {}
         self.colors = p = palette(game.state.theme)
         h = COMPACT_HEIGHT if compact else HEIGHT

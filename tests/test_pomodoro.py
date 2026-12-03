@@ -136,7 +136,7 @@ class TimerTests(unittest.TestCase):
         self.assertEqual(game.state.coins, 0)
         self.assertEqual(game.pomodoro.state.completed, 1)
         game.toggle_pause()
-        game.receive({'v': 1, 'keys': 10, 'saves': 0})
+        game.receive({'v': 1, 'keys': 10})
         self.assertEqual(game.state.progress, 10)
         self.assertEqual(game.pomodoro.state.remaining, 300)
 

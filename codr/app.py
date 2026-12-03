@@ -15,9 +15,9 @@ from .design import dialog_css
 
 
 class Companion:
-    def __init__(self, game, source, save_path, compact=False, demo=False, source_name="X11", scale=None):
+    def __init__(self, game, source, save_path, compact=False, demo=False, scale=None):
         self.game, self.source, self.save_path = game, source, save_path
-        self.compact, self.demo, self.source_name = compact, demo, source_name
+        self.compact, self.demo = compact, demo
         self.scale_override = scale
         self.input_watch = None
         self.goal_window = None
@@ -102,7 +102,7 @@ class Companion:
     def draw(self, _area, ctx):
         ctx.scale(ui_scale(self.compact, self.scale_override), ui_scale(self.compact, self.scale_override))
         self.renderer.draw(ctx, self.game, time.monotonic() - self.started,
-                           self.compact, self.source_name, self.demo)
+                           self.compact, self.demo)
         return False
 
     def input_ready(self, *_):
@@ -147,9 +147,9 @@ class Companion:
         elif self.demo:
             self.game.tick()
             if int(time.monotonic() - self.started) % 12 < 9:
-                self.game.receive({"v": 1, "keys": 1, "saves": 0})
+                self.game.receive({"v": 1, "keys": 1})
             else:
-                self.game.receive({"v": 1, "keys": 0, "saves": 0})
+                self.game.receive({"v": 1, "keys": 0})
         if time.monotonic() - self.last_save >= 10:
             self.persist()
         self.refresh_goals()
@@ -516,11 +516,11 @@ class Companion:
         return False
 
 
-def run(game, source, save_path, compact=False, demo=False, source_name="X11", quit_after=None, scale=None):
+def run(game, source, save_path, compact=False, demo=False, quit_after=None, scale=None):
     ok, _ = Gtk.init_check()
     if not ok:
         raise RuntimeError("Cannot open the graphical display. Run ./run.sh from your X11 desktop terminal.")
-    app = Companion(game, source, save_path, compact, demo, source_name, scale)
+    app = Companion(game, source, save_path, compact, demo, scale)
     if quit_after:
         GLib.timeout_add(int(quit_after * 1000), app.close)
     try:

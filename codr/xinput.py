@@ -111,10 +111,10 @@ def capture():
                 finally:
                     x.XFreeEventData(display, C.byref(cookie))
                 if pending == 1000:
-                    print(json.dumps({"v": 1, "keys": pending, "saves": 0}), flush=True)
+                    print(json.dumps({"v": 1, "keys": pending}), flush=True)
                     pending = 0
             if pending or time.monotonic() >= deadline:
-                print(json.dumps({"v": 1, "keys": pending, "saves": 0}), flush=True)
+                print(json.dumps({"v": 1, "keys": pending}), flush=True)
                 deadline = time.monotonic() + 1
     finally:
         x.XCloseDisplay(display)
