@@ -20,7 +20,7 @@ from gi.repository import Gst
 
 RATE = 48_000
 PRESETS = (
-    ("01-soft-tone", "Мягкий тон · версия 3", "Синусы 215/225 Гц усилены на 4 дБ, громкость приглушённого фона сохранена. Слушай в наушниках."),
+    ("01-soft-tone", "Мягкий тон · версия 4", "Синусы 215/225 Гц ещё на 3 дБ громче версии 3, громкость фона сохранена. Слушай в наушниках."),
     ("02-dark-noise", "Тёмный шум", "Низкий ровный фон без тонов и отдельных событий."),
     ("03-window-rain", "Дождь за окном · версия 3", "Ровный дождь с мягкими шумовыми всплесками. Тональные призвуки убраны."),
 )
@@ -47,7 +47,7 @@ def noise_bed(rng, frames, power, low, high):
     return unit_rms(np.column_stack([0.85 * centre + 0.3 * side for side in sides]))
 
 
-def soft_tone(rng, frames, tone_gain_db=4):
+def soft_tone(rng, frames, tone_gain_db=7):
     time = np.arange(frames) / RATE
     tones = np.sin(2 * np.pi * time[:, None] * np.array([215, 225]))
     bed = noise_bed(rng, frames, 1, 60, 850)
