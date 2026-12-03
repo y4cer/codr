@@ -10,6 +10,7 @@ import time
 
 
 from .goals import PROJECTS, LONG_GOALS
+from .pomodoro import Pomodoro, PomodoroState
 
 THEMES = ("midnight", "forest", "plum")
 
@@ -37,6 +38,7 @@ class State:
     long_goal: int = 0
     long_view: int = 0
     long_progress: list = field(default_factory=lambda: [0] * len(LONG_GOALS))
+    pomodoro: PomodoroState = field(default_factory=PomodoroState)
 
     @classmethod
     def load(cls, path):
@@ -49,7 +51,7 @@ class State:
         legacy = raw["version"] == 1
         clean = {}
         for field in fields(cls):
-            if field.name == "long_progress":
+            if field.name in ("long_progress", "pomodoro"):
                 continue
             value = raw.get(field.name, field.default)
             if type(value) not in (int, float) or not -1 <= value <= 10**15 or not math.isfinite(value):
@@ -60,6 +62,7 @@ class State:
                 raise ValueError(f"invalid integer field: {field.name}")
             clean[field.name] = value
         state = cls(**clean)
+        state.pomodoro = PomodoroState.load(raw.get("pomodoro", {}))
         progress = raw.get("long_progress", [0] * len(LONG_GOALS))
         if (not isinstance(progress, list) or len(progress) != len(LONG_GOALS)
                 or any(type(n) is not int or not 0 <= n <= goal.target
@@ -133,6 +136,7 @@ class Game:
         self.session_seconds = 0.0
         self.paused = False
         self.notice = "You type. Your little coder builds."
+        self.pomodoro = Pomodoro(self.state.pomodoro, clock=clock)
 
     @property
     def connected(self):

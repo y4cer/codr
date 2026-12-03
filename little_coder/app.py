@@ -6,7 +6,7 @@ import time
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk
 import cairo
 
 from .art import Renderer, ui_scale, window_size
@@ -20,6 +20,7 @@ class Companion:
         self.scale_override = scale
         self.input_watch = None
         self.goal_window = None
+        self.pomo_window = None
         self.goal_signature = None
         self.goal_buttons = {}
         self.long_buttons = {}
@@ -131,6 +132,7 @@ class Companion:
     def update(self):
         if self.closed:
             return False
+        self.advance_pomodoro()
         if self.source:
             if self.input_watch is None:
                 self.poll_input()
@@ -145,6 +147,7 @@ class Companion:
         if time.monotonic() - self.last_save >= 10:
             self.persist()
         self.refresh_goals()
+        self.refresh_pomodoro()
         self.area.queue_draw()
         return True
 
@@ -152,6 +155,7 @@ class Companion:
         if name == "quit":
             self.close()
             return
+        self.advance_pomodoro()
         if name == "pause":
             self.game.toggle_pause()
         elif name == "upgrade":
@@ -164,13 +168,132 @@ class Companion:
             self.game.state.long_view = 1 - self.game.state.long_view
         elif name == "theme":
             self.game.state.theme = (self.game.state.theme + 1) % 3
+        elif name == "pomo_toggle":
+            finished = self.game.pomodoro.toggle()
+            if finished:
+                self.notify_pomodoro(finished)
+        elif name == "pomo_skip":
+            self.game.pomodoro.skip_break()
+        elif name == "pomo_reset":
+            self.game.pomodoro.reset()
+        elif name == "pomo_settings":
+            self.show_pomodoro()
         elif name == "compact":
             self.compact = not self.compact
             size = window_size(self.compact, self.scale_override)
             self.area.set_size_request(*size)
             self.window.resize(*size)
         self.persist()
+        self.refresh_pomodoro()
         self.area.queue_draw()
+
+    def advance_pomodoro(self):
+        finished = self.game.pomodoro.tick()
+        if finished:
+            self.notify_pomodoro(finished)
+            self.persist()
+
+    def notify_pomodoro(self, finished):
+        timer = self.game.pomodoro
+        s = timer.state
+        if finished == "focus":
+            message = f"Focus complete! Take a {s.duration // 60}-minute {'long ' if s.phase == 'long' else ''}break."
+        else:
+            message = "Break complete. Time for your next focus session."
+        if not timer.running:
+            message += " Press Start when ready."
+        self.game.notice = message
+        if self.demo or not s.notifications:
+            return
+        # Async D-Bus: no shell, process spawn, modal dialog or window activation.
+        def notified(connection, result):
+            try:
+                connection.call_finish(result)
+            except GLib.Error as exc:
+                print(f"Pomodoro notification unavailable: {exc.message}", flush=True)
+
+        def connected(_source, result):
+            try:
+                connection = Gio.bus_get_finish(result)
+                connection.call("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                "org.freedesktop.Notifications", "Notify",
+                                GLib.Variant("(susssasa{sv}i)", (
+                                    "Little Coder", 0, "little-coder", "Little Coder · Pomodoro",
+                                    message, [], {"desktop-entry": GLib.Variant("s", "little-coder")}, 10000)),
+                                None, Gio.DBusCallFlags.NONE, 2000, None, notified)
+            except GLib.Error as exc:
+                print(f"Pomodoro notification unavailable: {exc.message}", flush=True)
+        Gio.bus_get(Gio.BusType.SESSION, None, connected)
+
+    def show_pomodoro(self):
+        if self.pomo_window:
+            self.pomo_window.present()
+            return
+        win = Gtk.Window(title="Little Coder — Pomodoro", transient_for=self.window)
+        win.set_keep_above(True)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        self.pomo_stats = Gtk.Label(xalign=0)
+        outer.pack_start(self.pomo_stats, False, False, 0)
+        grid = Gtk.Grid(column_spacing=16, row_spacing=10)
+        self.pomo_inputs = {}
+        s = self.game.pomodoro.state
+        for row, (key, label, maximum) in enumerate((
+                ("focus_minutes", "Focus · minutes", 180),
+                ("short_minutes", "Short break · minutes", 180),
+                ("long_minutes", "Long break · minutes", 180),
+                ("interval", "Sessions before long break", 12))):
+            spin = Gtk.SpinButton.new_with_range(1, maximum, 1)
+            spin.set_value(getattr(s, key))
+            self.pomo_inputs[key] = spin
+            grid.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
+            grid.attach(spin, 1, row, 1, 1)
+        outer.pack_start(grid, False, False, 0)
+        for key, label in (("auto_break", "Start breaks automatically"),
+                           ("auto_focus", "Start focus sessions automatically"),
+                           ("notifications", "Desktop notifications")):
+            check = Gtk.CheckButton(label=label)
+            check.set_active(getattr(s, key))
+            self.pomo_inputs[key] = check
+            outer.pack_start(check, False, False, 0)
+        note = Gtk.Label(label="An interval already started keeps its remaining time.\nApply & restart starts a fresh, paused focus cycle.\nClosing the app saves the timer; reopen and press Resume.", xalign=0)
+        outer.pack_start(note, False, False, 0)
+        controls = Gtk.Box(spacing=8)
+        for label, callback in (("Apply & restart", self.restart_pomodoro),
+                                ("Apply", self.apply_pomodoro),
+                                ("Close", lambda *_: win.destroy())):
+            button = Gtk.Button(label=label)
+            button.connect("clicked", callback)
+            controls.pack_start(button, True, True, 0)
+        outer.pack_start(controls, False, False, 0)
+        win.add(outer)
+        win.connect("destroy", self.pomodoro_closed)
+        self.pomo_window = win
+        self.refresh_pomodoro()
+        win.show_all()
+
+    def apply_pomodoro(self, *_):
+        self.advance_pomodoro()
+        settings = {key: widget.get_value_as_int() if isinstance(widget, Gtk.SpinButton)
+                    else widget.get_active() for key, widget in self.pomo_inputs.items()}
+        self.game.pomodoro.configure(**settings)
+        self.persist()
+        self.refresh_pomodoro()
+        self.area.queue_draw()
+
+    def restart_pomodoro(self, *_):
+        self.apply_pomodoro()
+        self.action("pomo_reset")
+
+    def refresh_pomodoro(self):
+        if self.pomo_window:
+            timer = self.game.pomodoro
+            s = timer.state
+            self.pomo_stats.set_text(f"{timer.label}  {timer.display_time} · {'running' if timer.running else 'paused'}\n"
+                                     f"Today: {s.today_completed} sessions · {s.today_seconds // 60} focused min\n"
+                                     f"All time: {s.completed} sessions · {s.focus_seconds // 60} focused min")
+
+    def pomodoro_closed(self, *_):
+        self.pomo_window = None
 
     def click(self, _area, event):
         if event.button == 3:
@@ -202,7 +325,8 @@ class Companion:
                               ("Expand" if self.compact else "Compact mode", "compact"),
                               ("Change room colors", "theme"), ("Upgrade tools", "upgrade"),
                               ("Browse small projects", "project"), ("Long-term goals", "long_goals"),
-                              ("Switch compact progress", "view"), ("Quit", "quit")):
+                              ("Switch compact progress", "view"), ("Pomodoro settings", "pomo_settings"),
+                              ("Quit", "quit")):
             item = Gtk.MenuItem(label=label)
             item.connect("activate", lambda _item, name=action: self.action(name))
             menu.append(item)
@@ -343,10 +467,13 @@ class Companion:
             self.input_watch = None
         if self.goal_window:
             self.goal_window.destroy()
+        if self.pomo_window:
+            self.pomo_window.destroy()
         if self.source:
             self.source.close()
             self.source = None
         self.game.tick()
+        self.game.pomodoro.tick()
         self.persist()
         self.window.destroy()
         if Gtk.main_level():

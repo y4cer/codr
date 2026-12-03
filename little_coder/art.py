@@ -209,6 +209,20 @@ class Renderer:
             box(ctx, x + i * (unit + gap), y, unit, 7,
                 GREEN if i < filled else "394151")
 
+    def pomodoro(self, ctx, timer, y):
+        s = timer.state
+        box(ctx, 20, y, 380, 48, PANEL, 8)
+        text(ctx, timer.label, 30, y + 17, 10, GREEN if s.phase != "focus" else GOLD, bold=True)
+        cycle = min(s.interval, s.cycle + (s.phase == "focus"))
+        text(ctx, f"{cycle}/{s.interval}  {'running' if timer.running else 'ready' if s.remaining == s.duration else 'paused'}",
+             30, y + 34, 10, MUTED)
+        text(ctx, timer.display_time, 130, y + 30, 21, INK, mono=True, bold=True)
+        self.button(ctx, "pomo_toggle", timer.button_label, 218, y + 7, 76, 30, accent=True)
+        if s.phase != "focus":
+            self.button(ctx, "pomo_skip", ">>", 302, y + 7, 44, 30)
+        self.button(ctx, "pomo_settings", "...", 354, y + 7, 36, 30)
+        self.progress_bar(ctx, 30, y + 40, 360, s.duration - math.ceil(s.remaining), s.duration)
+
     def draw(self, ctx, game, t, compact=False, source="X11", demo=False):
         self.buttons = {}
         h = COMPACT_HEIGHT if compact else HEIGHT
@@ -236,7 +250,8 @@ class Renderer:
             self.button(ctx, "pause", ">" if game.paused else "||", 296, 10, 29, 28)
             self.button(ctx, "compact", "+", 334, 10, 29, 28)
             self.button(ctx, "quit", "x", 371, 10, 29, 28)
-            scene(ctx, 20, 43, 2, game, t)
+            scene(ctx, 58, 43, 1.6, game, t)
+            self.pomodoro(ctx, game.pomodoro, 238)
             fitted_text(ctx, goal.title, 20, 309, 280, 17, INK)
             self.button(ctx, "view", "< daily" if long_view else "long >", 315, 290, 85, 25)
             self.progress_bar(ctx, 20, 323, 380, progress, goal.target)
@@ -255,7 +270,8 @@ class Renderer:
         box(ctx, 21, 70, 5, 5, GREEN if game.connected and not game.paused else GOLD, 2)
         text(ctx, status, 33, 76, 11, MUTED, mono=True)
         text(ctx, f"{source} / local only", 276, 76, 10, MUTED)
-        scene(ctx, 20, 90, 2, game, t)
+        scene(ctx, 58, 90, 1.6, game, t)
+        self.pomodoro(ctx, game.pomodoro, 286)
         text(ctx, mood, 21, 352, 13, GOLD)
         text(ctx, f"{game.state.coins} coins", 310, 352, 12, GOLD)
         box(ctx, 20, 367, 380, 140, PANEL, 10)
