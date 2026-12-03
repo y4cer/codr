@@ -6,6 +6,7 @@ The FFT noise generator is for offline previews, not a streaming implementation.
 """
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import wave
@@ -19,7 +20,7 @@ from gi.repository import Gst
 
 RATE = 48_000
 PRESETS = (
-    ("01-soft-tone", "Мягкий тон", "215 Гц слева, 225 Гц справа; тихий розовый фон. Слушай в наушниках."),
+    ("01-soft-tone", "Мягкий тон · версия 2", "215 Гц слева, 225 Гц справа; приглушённый фон, более отчётливые синусы. Слушай в наушниках."),
     ("02-dark-noise", "Тёмный шум", "Низкий ровный фон без тонов и отдельных событий."),
     ("03-window-rain", "Дождь за окном", "Мягкий шум дождя и случайные капли в стерео, без грома."),
 )
@@ -49,8 +50,8 @@ def noise_bed(rng, frames, power, low, high):
 def soft_tone(rng, frames):
     time = np.arange(frames) / RATE
     tones = np.sin(2 * np.pi * time[:, None] * np.array([215, 225]))
-    bed = noise_bed(rng, frames, 1, 60, 2600)
-    return 0.7 * tones + 0.24 * bed
+    bed = noise_bed(rng, frames, 1, 60, 850)
+    return 0.7 * tones + 0.12 * bed
 
 
 def dark_noise(rng, frames):
@@ -138,9 +139,13 @@ def replay_gain(audio):
 
 
 def write_preview_page(directory):
+    versions = {
+        name: hashlib.sha256((directory / f"{name}.wav").read_bytes()).hexdigest()[:12]
+        for name, _, _ in PRESETS
+    }
     cards = "\n".join(
         f'<article><h2>{title}</h2><p>{description}</p>'
-        f'<audio controls preload="metadata" src="{name}.wav"></audio></article>'
+        f'<audio controls preload="metadata" src="{name}.wav?v={versions[name]}"></audio></article>'
         for name, title, description in PRESETS
     )
     page = """<!doctype html><html lang="ru"><meta charset="utf-8">
