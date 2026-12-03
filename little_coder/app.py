@@ -29,6 +29,7 @@ class Companion:
         self.last_save = self.started
         self.error = None
         self.closed = False
+        Gtk.Window.set_default_icon_name("little-coder")
         self.window = Gtk.Window(title="Little Coder")
         self.window.set_wmclass("little-coder", "LittleCoder")
         self.window.set_role("little-coder")

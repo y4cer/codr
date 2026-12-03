@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Little Coder
+GenericName=Desktop coding companion
+GenericName[ru]=Компаньон для кодинга
+Comment=A little fox builds projects while you type
+Comment[ru]=Лис пишет свои проекты, пока ты работаешь
+Exec=@EXEC@ --compact
+TryExec=@TRYEXEC@
+Icon=little-coder
+Terminal=false
+StartupNotify=false
+StartupWMClass=LittleCoder
+Categories=Utility;
+Keywords=coding;typing;companion;fox;codr;
+Keywords[ru]=кодинг;клавиатура;компаньон;лис;
+Actions=FullWindow;
+
+[Desktop Action FullWindow]
+Name=Open full window
+Name[ru]=Открыть полное окно
+Exec=@EXEC@
