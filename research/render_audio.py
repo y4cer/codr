@@ -22,7 +22,7 @@ RATE = 48_000
 PRESETS = (
     ("01-soft-tone", "Мягкий тон · версия 2", "215 Гц слева, 225 Гц справа; приглушённый фон, более отчётливые синусы. Слушай в наушниках."),
     ("02-dark-noise", "Тёмный шум", "Низкий ровный фон без тонов и отдельных событий."),
-    ("03-window-rain", "Дождь за окном", "Мягкий шум дождя и случайные капли в стерео, без грома."),
+    ("03-window-rain", "Дождь за окном · версия 2", "Мягкий дождь и отдельные водяные капли с коротким затухающим призвуком, без грома."),
 )
 
 
@@ -58,6 +58,29 @@ def dark_noise(rng, frames):
     return noise_bed(rng, frames, 2, 45, 1800)
 
 
+def water_drop(rng):
+    """A softened impact followed by a short, slightly rising bubble resonance."""
+    frequency = rng.uniform(950, 2600)
+    decay = rng.uniform(0.018, 0.045)
+    t = np.arange(int(decay * 8 * RATE)) / RATE
+    attack = rng.uniform(0.0025, 0.005)
+    envelope = np.sin(np.minimum(t / attack, 1) * np.pi / 2) ** 2
+    envelope *= np.exp(-t / decay)
+    # Integrate the changing frequency: retain a continuous phase throughout.
+    rise = rng.uniform(0.03, 0.08)
+    phase = 2 * np.pi * frequency * (t + rise * (t - 0.025 * (1 - np.exp(-t / 0.025))))
+    bubble = np.sin(phase) * envelope
+    pole = np.exp(-2 * np.pi * rng.uniform(900, 1800) / RATE)
+    impact = signal.lfilter([1 - pole], [1, -pole], rng.standard_normal(len(t)))
+    impact *= (1 - np.exp(-t / 0.002)) ** 2 * np.exp(-t / 0.006)
+    drop = (0.75 * bubble + 0.35 * impact) * rng.uniform(0.4, 1.0)
+    # Remove even the small residual at the end of each finite droplet.
+    tail = min(int(0.01 * RATE), len(drop))
+    drop[-tail:] *= np.cos(np.linspace(0, np.pi / 2, tail)) ** 2
+    drop[-1] = 0
+    return drop
+
+
 def window_rain(rng, frames):
     time = np.arange(frames) / RATE
     bed = noise_bed(rng, frames, 0.6, 250, 4600)
@@ -69,22 +92,15 @@ def window_rain(rng, frames):
     drops = np.zeros_like(rain)
     arrival = 0.0
     while True:
-        arrival += rng.exponential(1 / 75)
+        arrival += rng.exponential(1 / 14)
         start = int(arrival * RATE)
         if start >= frames:
             break
-        decay = rng.uniform(0.004, 0.018)
-        length = min(int(decay * 7 * RATE), frames - start)
-        t = np.arange(length) / RATE
-        cutoff = rng.uniform(1200, 5500)
-        pole = np.exp(-2 * np.pi * cutoff / RATE)
-        grain = signal.lfilter([1 - pole], [1, -pole], rng.standard_normal(length))
-        envelope = (1 - np.exp(-t / 0.0015)) * np.exp(-t / decay)
-        grain *= envelope * rng.uniform(0.4, 1.3)
-        # Restrained stereo spread, with quieter droplets farther from centre.
+        grain = water_drop(rng)[:frames - start]
+        # Restrained stereo spread keeps the droplets inside the ambient bed.
         pan = rng.uniform(0.15, 0.85) * np.pi / 2
-        drops[start:start + length] += grain[:, None] * [np.cos(pan), np.sin(pan)]
-    return rain + 0.3 * unit_rms(drops)
+        drops[start:start + len(grain)] += grain[:, None] * [np.cos(pan), np.sin(pan)]
+    return rain + 0.22 * unit_rms(drops)
 
 
 def fade(audio):
