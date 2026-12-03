@@ -220,6 +220,14 @@ class Renderer:
                 ctx.move_to(1, yy); ctx.line_to(xx-2, yy)
                 ctx.move_to(xx+2, yy); ctx.line_to(15, yy)
                 ctx.move_to(xx+2, yy); ctx.arc(xx, yy, 2, 0, math.tau)
+        elif name in ("sound", "muted"):
+            ctx.move_to(1, 6); ctx.line_to(4, 6); ctx.line_to(8, 3)
+            ctx.line_to(8, 13); ctx.line_to(4, 10); ctx.line_to(1, 10); ctx.close_path()
+            if name == "sound":
+                ctx.move_to(11, 5); ctx.curve_to(14, 6, 14, 10, 11, 11)
+            else:
+                ctx.move_to(11, 6); ctx.line_to(15, 10)
+                ctx.move_to(15, 6); ctx.line_to(11, 10)
         ctx.stroke()
         ctx.restore()
 
@@ -281,7 +289,8 @@ class Renderer:
                 self.button(ctx, "pomo_skip", "", 354, y+44, 36, 32, icon="skip", hint="Skip this break")
         self.progress_bar(ctx, 32, y+height-8, 356, s.duration-math.ceil(s.remaining), s.duration, 3, accent)
 
-    def draw(self, ctx, game, t, compact=False, demo=False, error=None):
+    def draw(self, ctx, game, t, compact=False, demo=False, error=None,
+             sound_enabled=False, sound_label="Soft tone", sound_error=None):
         self.buttons, self.tooltips = {}, {}
         self.colors = p = palette(game.state.theme)
         h = COMPACT_HEIGHT if compact else HEIGHT
@@ -294,6 +303,12 @@ class Renderer:
         color(ctx, p.success if game.active else p.accent)
         ctx.arc(24, 28, 3, 0, math.tau); ctx.fill()
         text(ctx, "little coder", 36, 34, 20, p.text, bold=True)
+        self.button(ctx, "sound", "", 232, 10, 36, 36,
+                    icon="sound" if sound_enabled else "muted",
+                    hint=sound_error or f"Sound {'on' if sound_enabled else 'off'} · {sound_label} · Choose sound and volume")
+        if sound_enabled or sound_error:
+            color(ctx, p.accent if sound_error else p.success)
+            ctx.arc(263, 14, 3, 0, math.tau); ctx.fill()
         if compact:
             self.button(ctx, "pause", "", 276, 10, 36, 36,
                         icon="play" if game.paused else "pause", hint="Resume key counting" if game.paused else "Pause key counting")

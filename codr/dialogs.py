@@ -5,6 +5,94 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import GLib, Gtk
 
 from .goals import PROJECTS, LONG_GOALS
+from .audio import PRESET_NAMES
+
+
+class SoundSettings:
+    def __init__(self, parent, player, on_change, on_close):
+        self.parent, self.player = parent, player
+        self.on_change, self.on_close = on_change, on_close
+        self.window = None
+        self.refreshing = False
+
+    def show(self):
+        if self.window:
+            self.window.present()
+            return
+        win = Gtk.Window(title="Little Coder — Sound", transient_for=self.parent)
+        win.get_style_context().add_class("little-coder-dialog")
+        win.set_keep_above(True)
+        win.set_resizable(False)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=18)
+        row = Gtk.Box(spacing=24)
+        title = Gtk.Label(label="Background sound", xalign=0)
+        title.get_style_context().add_class("section-title")
+        row.pack_start(title, True, True, 0)
+        self.switch = Gtk.Switch()
+        self.switch.get_accessible().set_name("Play background sound")
+        self.switch.connect("notify::active", lambda w, _p: self.change(enabled=w.get_active()))
+        row.pack_end(self.switch, False, False, 0)
+        outer.pack_start(row, False, False, 0)
+        self.presets = []
+        for i, name in enumerate(PRESET_NAMES):
+            radio = Gtk.RadioButton.new_with_label_from_widget(self.presets[0] if self.presets else None, name)
+            radio.connect("toggled", lambda w, index=i: self.change(preset=index) if w.get_active() else None)
+            outer.pack_start(radio, False, False, 0)
+            self.presets.append(radio)
+        label = Gtk.Label(label="Volume", xalign=0)
+        outer.pack_start(label, False, False, 0)
+        self.volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.volume.set_digits(0)
+        self.volume.set_value_pos(Gtk.PositionType.RIGHT)
+        self.volume.get_accessible().set_name("Sound volume")
+        self.volume.connect("value-changed", lambda w: self.change(volume=round(w.get_value())))
+        outer.pack_start(self.volume, False, False, 0)
+        self.status = Gtk.Label(xalign=0)
+        self.status.set_line_wrap(True)
+        self.status.set_max_width_chars(38)
+        outer.pack_start(self.status, False, False, 0)
+        note = Gtk.Label(label="Use headphones for Soft tone.\nSound starts only when you turn it on.", xalign=0)
+        note.get_style_context().add_class("dim-label")
+        outer.pack_start(note, False, False, 0)
+        close = Gtk.Button(label="Close")
+        close.connect("clicked", lambda *_: win.destroy())
+        outer.pack_start(close, False, False, 0)
+        win.connect("key-press-event", self._key)
+        win.connect("destroy", self._closed)
+        win.add(outer)
+        self.window = win
+        self.refresh()
+        win.show_all()
+
+    def _key(self, _window, event):
+        if event.keyval == 0xff1b:  # Escape; explicit settings are focusable.
+            self.close()
+            return True
+        return False
+
+    def change(self, **values):
+        if not self.refreshing:
+            self.on_change(**values)
+
+    def refresh(self):
+        if not self.window:
+            return
+        self.refreshing = True
+        try:
+            self.switch.set_active(self.player.enabled)
+            self.presets[self.player.preset].set_active(True)
+            self.volume.set_value(self.player.volume)
+            self.status.set_text(self.player.error or self.player.status)
+        finally:
+            self.refreshing = False
+
+    def close(self):
+        if self.window:
+            self.window.destroy()
+
+    def _closed(self, *_):
+        self.window = None
+        self.on_close()
 
 
 class PomodoroSettings:

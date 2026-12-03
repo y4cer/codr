@@ -23,8 +23,17 @@ def main():
     if args.check:
         import ctypes.util
         import importlib.util
-        report = {name: bool(importlib.util.find_spec(name)) for name in ("gi", "cairo")}
+        report = {name: bool(importlib.util.find_spec(name)) for name in ("gi", "cairo", "numpy", "scipy")}
         report.update({name: ctypes.util.find_library(name) for name in ("X11", "Xi")})
+        try:
+            import gi
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gst
+            Gst.init(None)
+            report["audio"] = {name: bool(Gst.ElementFactory.find(name))
+                               for name in ("appsrc", "audioconvert", "audioresample", "autoaudiosink", "pulsesink")}
+        except (ImportError, ValueError):
+            report["audio"] = False
         report["DISPLAY"] = os.environ.get("DISPLAY")
         print(json.dumps(report, indent=2))
         return 0

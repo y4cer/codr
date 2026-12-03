@@ -36,6 +36,8 @@ class State:
     theme: int = 0
     long_goal: int = 0
     long_view: int = 0
+    audio_preset: int = 0
+    audio_volume: int = 50
     long_progress: list = field(default_factory=lambda: [0] * len(LONG_GOALS))
     pomodoro: PomodoroState = field(default_factory=PomodoroState)
 
@@ -74,6 +76,8 @@ class State:
         state.long_progress = progress
         if state.long_goal not in range(len(LONG_GOALS)) or state.long_view not in (0, 1):
             raise ValueError("invalid long-term goal")
+        if state.audio_preset not in range(3) or state.audio_volume not in range(101):
+            raise ValueError("invalid sound settings")
         if legacy:
             mapping, targets = (0, 12, 7), (120, 360, 720)
             old = state.project

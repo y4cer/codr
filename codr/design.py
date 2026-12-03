@@ -62,4 +62,17 @@ def dialog_css(theme):
         background-image: none; border-color: #{p.line}; background-color: #{p.control};
     }}
     .little-coder-dialog checkbutton check:checked {{ background-color: #{p.accent}; color: #{p.background}; }}
+    .little-coder-dialog radiobutton radio, .little-coder-dialog switch,
+    .little-coder-dialog scale trough {{
+        background-image: none; background-color: #{p.control}; border-color: #{p.line};
+    }}
+    .little-coder-dialog radiobutton radio:checked, .little-coder-dialog switch:checked,
+    .little-coder-dialog scale highlight {{
+        background-image: none; background-color: #{p.accent}; color: #{p.background}; border-color: #{p.accent};
+    }}
+    .little-coder-dialog scale slider, .little-coder-dialog switch slider {{
+        background-image: none; background-color: #{p.text}; border-color: #{p.line}; box-shadow: none;
+    }}
+    .little-coder-dialog radiobutton:focus, .little-coder-dialog switch:focus,
+    .little-coder-dialog scale:focus {{ outline: 2px solid #{p.accent}; outline-offset: 2px; }}
     '''.encode()

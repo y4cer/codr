@@ -9,7 +9,8 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from .art import Renderer, ui_scale, window_size
-from .dialogs import GoalCatalog, PomodoroSettings
+from .dialogs import GoalCatalog, PomodoroSettings, SoundSettings
+from .audio import AudioPlayer, PRESET_NAMES
 from .notifications import send_notification
 from .design import dialog_css
 
@@ -30,6 +31,8 @@ class Companion:
         self.window = Gtk.Window(title="Little Coder")
         self.goals = GoalCatalog(self.window, game, self.changed)
         self.settings = PomodoroSettings(self.window, game.pomodoro, self.configure_pomodoro)
+        self.audio = AudioPlayer(self.audio_changed, game.state.audio_preset, game.state.audio_volume)
+        self.sound_settings = SoundSettings(self.window, self.audio, self.configure_audio, self.persist)
         self.style_provider = Gtk.CssProvider()
         self.style_provider.load_from_data(dialog_css(game.state.theme))
         Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), self.style_provider,
@@ -102,7 +105,9 @@ class Companion:
     def draw(self, _area, ctx):
         ctx.scale(ui_scale(self.compact, self.scale_override), ui_scale(self.compact, self.scale_override))
         self.renderer.draw(ctx, self.game, time.monotonic() - self.started,
-                           self.compact, self.demo, error=self.error)
+                           self.compact, self.demo, error=self.error,
+                           sound_enabled=self.audio.enabled,
+                           sound_label=PRESET_NAMES[self.audio.preset], sound_error=self.audio.error)
         return False
 
     def input_ready(self, *_):
@@ -170,6 +175,17 @@ class Companion:
             self.game.pomodoro.reset()
         self.changed()
 
+    def configure_audio(self, **values):
+        self.audio.configure(**values)
+        self.game.state.audio_preset = self.audio.preset
+        self.game.state.audio_volume = self.audio.volume
+        self.audio_changed()
+
+    def audio_changed(self):
+        if not self.closed:
+            self.sound_settings.refresh()
+            self.area.queue_draw()
+
     def action(self, name):
         if name == "quit":
             self.close()
@@ -199,6 +215,10 @@ class Companion:
             self.game.pomodoro.reset()
         elif name == "pomo_settings":
             self.settings.show()
+        elif name == "sound":
+            self.sound_settings.show()
+        elif name == "sound_toggle":
+            self.configure_audio(enabled=not self.audio.enabled)
         elif name == "compact":
             self.compact = not self.compact
             size = window_size(self.compact, self.scale_override)
@@ -274,6 +294,8 @@ class Companion:
                               ("Change room colors", "theme"), ("Upgrade tools", "upgrade"),
                               ("Browse small projects", "project"), ("Long-term goals", "long_goals"),
                               ("Switch compact progress", "view"), ("Pomodoro settings", "pomo_settings"),
+                              ("Sound settings", "sound"),
+                              ("Stop sound" if self.audio.enabled else "Play sound", "sound_toggle"),
                               ("Quit", "quit")):
             item = Gtk.MenuItem(label=label)
             item.connect("activate", lambda _item, name=action: self.action(name))
@@ -293,6 +315,8 @@ class Companion:
             self.input_watch = None
         self.goals.close()
         self.settings.close()
+        self.sound_settings.close()
+        self.audio.close()
         if self.source:
             self.source.close()
             self.source = None

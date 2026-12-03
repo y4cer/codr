@@ -13,89 +13,19 @@ import wave
 
 import gi
 import numpy as np
-from scipy import signal
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from codr.synthesis import RATE, unit_rms, soft_tone, dark_noise, window_rain
 
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst
 
-RATE = 48_000
 PRESETS = (
     ("01-soft-tone", "Мягкий тон · версия 4", "Синусы 215/225 Гц ещё на 3 дБ громче версии 3, громкость фона сохранена. Слушай в наушниках."),
     ("02-dark-noise", "Тёмный шум", "Низкий ровный фон без тонов и отдельных событий."),
     ("03-window-rain", "Дождь за окном · версия 3", "Ровный дождь с мягкими шумовыми всплесками. Тональные призвуки убраны."),
 )
-
-
-def unit_rms(audio):
-    return audio / max(float(np.sqrt(np.mean(audio * audio))), 1e-12)
-
-
-def colored_noise(rng, frames, power, low, high):
-    """Finite noise texture with a 1/f**power power spectrum between cutoffs."""
-    frequencies = np.fft.rfftfreq(frames, 1 / RATE)
-    shape = np.maximum(frequencies, low) ** (-power / 2)
-    shape *= frequencies / np.sqrt(frequencies**2 + low**2)
-    shape /= np.sqrt(1 + (frequencies / high) ** 4)
-    spectrum = np.fft.rfft(rng.standard_normal(frames)) * shape
-    return unit_rms(np.fft.irfft(spectrum, n=frames))
-
-
-def noise_bed(rng, frames, power, low, high):
-    # A shared centre keeps the bed cohesive; independent sides provide width.
-    centre = colored_noise(rng, frames, power, low, high)
-    sides = [colored_noise(rng, frames, power, low, high) for _ in range(2)]
-    return unit_rms(np.column_stack([0.85 * centre + 0.3 * side for side in sides]))
-
-
-def soft_tone(rng, frames, tone_gain_db=7):
-    time = np.arange(frames) / RATE
-    tones = np.sin(2 * np.pi * time[:, None] * np.array([215, 225]))
-    bed = noise_bed(rng, frames, 1, 60, 850)
-    return 0.7 * 10 ** (tone_gain_db / 20) * tones + 0.12 * bed
-
-
-def dark_noise(rng, frames):
-    return noise_bed(rng, frames, 2, 45, 1800)
-
-
-def water_drop(rng):
-    """A diffuse noise splash with rounded edges, without pitched resonances."""
-    decay = rng.uniform(0.015, 0.035)
-    t = np.arange(int(decay * 8 * RATE)) / RATE
-    attack = rng.uniform(0.006, 0.012)
-    envelope = np.sin(np.minimum(t / attack, 1) * np.pi / 2) ** 2
-    envelope *= np.exp(-t / decay)
-    pole = np.exp(-2 * np.pi * rng.uniform(800, 2200) / RATE)
-    splash = signal.lfilter([1 - pole], [1, -pole], rng.standard_normal(len(t)))
-    splash = signal.lfilter([0.99, -0.99], [1, -0.98], splash)
-    drop = splash * envelope * rng.uniform(0.4, 1.0)
-    # Remove even the small residual at the end of each finite droplet.
-    tail = min(int(0.01 * RATE), len(drop))
-    drop[-tail:] *= np.cos(np.linspace(0, np.pi / 2, tail)) ** 2
-    drop[-1] = 0
-    return drop
-
-
-def window_rain(rng, frames):
-    time = np.arange(frames) / RATE
-    bed = noise_bed(rng, frames, 0.6, 250, 4600)
-    distant = noise_bed(rng, frames, 1.6, 70, 1100)
-    # Slow, shallow changes; no regular amplitude pulse at the beat frequency.
-    movement = 1 + 0.07 * np.sin(2 * np.pi * 0.037 * time + 0.4)
-    movement += 0.04 * np.sin(2 * np.pi * 0.083 * time + 2.1)
-    rain = (0.65 * bed + 0.18 * distant) * movement[:, None]
-    drops = np.zeros_like(rain)
-    arrival = 0.0
-    while True:
-        arrival += rng.exponential(1 / 45)
-        start = int(arrival * RATE)
-        if start >= frames:
-            break
-        grain = water_drop(rng)[:frames - start]
-        # Restrained stereo spread keeps the droplets inside the ambient bed.
-        pan = rng.uniform(0.15, 0.85) * np.pi / 2
-        drops[start:start + len(grain)] += grain[:, None] * [np.cos(pan), np.sin(pan)]
-    return rain + 0.16 * unit_rms(drops)
 
 
 def fade(audio):

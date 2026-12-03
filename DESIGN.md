@@ -58,3 +58,21 @@ large counters, running/paused focus and both breaks. Measure text/accent contra
 Run existing GUI and Pomodoro integration tests on a disposable X11 server, plus
 focus regression after remap/resize and Alt+Shift. Never inject test input into the
 user's working display.
+
+## Sound controls · 0.6
+
+Reapplied the installed UI/UX Pro Max skill for this component. Two targeted UX
+searches for progressive disclosure returned unrelated typography/carousel rows;
+those matches were rejected. The decision uses the skill's general quick-reference
+rules (`primary-action`, `progressive-disclosure`, `modal-escape`) instead.
+
+- One speaker button shares the top-right controls in both sizes. Its speaker/mute
+  shape, indicator and tooltip expose state without competing with Pomodoro.
+- Explicitly opening it reveals a native panel with a play switch, three named radio
+  choices and a labelled volume slider. Close/Escape dismiss it; GTK handles focus
+  and keyboard input. The main window remains non-focusable.
+- Sound is independent of typing and Pomodoro. Choosing a preset while off does not
+  start it. Only preset and volume persist; reopening the app stays silent.
+- PCM is generated outside GTK. Switching fades between fresh procedural textures;
+  volume changes are smoothed. The approved sine frequencies and calibrated gain
+  are preserved. No recordings or downloaded sounds ship with the application.
