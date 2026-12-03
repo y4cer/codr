@@ -20,7 +20,7 @@ from gi.repository import Gst
 
 RATE = 48_000
 PRESETS = (
-    ("01-soft-tone", "Мягкий тон · версия 2", "215 Гц слева, 225 Гц справа; приглушённый фон, более отчётливые синусы. Слушай в наушниках."),
+    ("01-soft-tone", "Мягкий тон · версия 3", "Синусы 215/225 Гц усилены на 4 дБ, громкость приглушённого фона сохранена. Слушай в наушниках."),
     ("02-dark-noise", "Тёмный шум", "Низкий ровный фон без тонов и отдельных событий."),
     ("03-window-rain", "Дождь за окном · версия 3", "Ровный дождь с мягкими шумовыми всплесками. Тональные призвуки убраны."),
 )
@@ -47,11 +47,11 @@ def noise_bed(rng, frames, power, low, high):
     return unit_rms(np.column_stack([0.85 * centre + 0.3 * side for side in sides]))
 
 
-def soft_tone(rng, frames):
+def soft_tone(rng, frames, tone_gain_db=4):
     time = np.arange(frames) / RATE
     tones = np.sin(2 * np.pi * time[:, None] * np.array([215, 225]))
     bed = noise_bed(rng, frames, 1, 60, 850)
-    return 0.7 * tones + 0.12 * bed
+    return 0.7 * 10 ** (tone_gain_db / 20) * tones + 0.12 * bed
 
 
 def dark_noise(rng, frames):
@@ -195,9 +195,13 @@ def main():
     sounds = []
     for seed, synth in zip(np.random.SeedSequence(args.seed).spawn(3), (soft_tone, dark_noise, window_rain)):
         audio = fade(synth(np.random.default_rng(seed), 30 * RATE))
-        audio = unit_rms(audio) * 0.05
-        # ReplayGain matches perceived level approximately; keep a quiet preamp.
-        audio *= 10 ** ((replay_gain(audio) - 12) / 20)
+        reference = audio
+        if synth is soft_tone:
+            # Calibrate against v2 so normalization does not undo the tone boost.
+            reference = fade(soft_tone(np.random.default_rng(seed), 30 * RATE, tone_gain_db=0))
+        scale = 0.05 / max(float(np.sqrt(np.mean(reference**2))), 1e-12)
+        gain = 10 ** ((replay_gain(reference * scale) - 12) / 20)
+        audio *= scale * gain
         sounds.append(audio)
     # One shared attenuation preserves matching if any sound needs peak headroom.
     peak = max(float(np.max(np.abs(audio))) for audio in sounds)
