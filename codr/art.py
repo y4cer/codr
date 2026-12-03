@@ -305,7 +305,7 @@ class Renderer:
         text(ctx, "little coder", 36, 34, 20, p.text, bold=True)
         self.button(ctx, "sound", "", 232, 10, 36, 36,
                     icon="sound" if sound_enabled else "muted",
-                    hint=sound_error or f"Sound {'on' if sound_enabled else 'off'} · {sound_label} · Choose sound and volume")
+                    hint=sound_error or f"Sound {'on' if sound_enabled else 'off'} · {sound_label}\nClick: settings · Middle click: sound on/off")
         if sound_enabled or sound_error:
             color(ctx, p.accent if sound_error else p.success)
             ctx.arc(263, 14, 3, 0, math.tau); ctx.fill()

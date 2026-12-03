@@ -249,10 +249,13 @@ class Companion:
     def click(self, _area, event):
         if event.button == 3:
             self.menu(event)
-        elif event.button == 1:
+        elif event.button in (1, 2):
             scale = ui_scale(self.compact, self.scale_override)
             action = self.renderer.hit(event.x / scale, event.y / scale)
-            if action:
+            if event.button == 2:
+                if action == "sound":
+                    self.action("sound_toggle")
+            elif action:
                 self.action(action)
             else:
                 self.window.begin_move_drag(1, int(event.x_root), int(event.y_root), event.time)
