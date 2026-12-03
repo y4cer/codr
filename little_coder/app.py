@@ -11,6 +11,7 @@ import cairo
 
 from .art import Renderer, ui_scale, window_size
 from .goals import PROJECTS, LONG_GOALS
+from .design import dialog_css
 
 
 class Companion:
@@ -32,6 +33,10 @@ class Companion:
         self.closed = False
         Gtk.Window.set_default_icon_name("little-coder")
         self.window = Gtk.Window(title="Little Coder")
+        self.style_provider = Gtk.CssProvider()
+        self.style_provider.load_from_data(dialog_css(game.state.theme))
+        Gtk.StyleContext.add_provider_for_screen(self.window.get_screen(), self.style_provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.window.set_wmclass("little-coder", "LittleCoder")
         self.window.set_role("little-coder")
         self.window.set_decorated(False)
@@ -50,7 +55,8 @@ class Companion:
         self.area.set_size_request(*window_size(compact, scale))
         self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.POINTER_MOTION_MASK
                              | Gdk.EventMask.LEAVE_NOTIFY_MASK)
-        self.area.set_tooltip_text("Drag the room to move · Right click for controls · long/daily switches compact progress")
+        self.area.set_has_tooltip(True)
+        self.area.connect("query-tooltip", self.tooltip)
         self.area.get_accessible().set_name("Little Coder desktop companion")
         self.area.connect("draw", self.draw)
         self.area.connect("button-press-event", self.click)
@@ -168,6 +174,7 @@ class Companion:
             self.game.state.long_view = 1 - self.game.state.long_view
         elif name == "theme":
             self.game.state.theme = (self.game.state.theme + 1) % 3
+            self.style_provider.load_from_data(dialog_css(self.game.state.theme))
         elif name == "pomo_toggle":
             finished = self.game.pomodoro.toggle()
             if finished:
@@ -230,8 +237,12 @@ class Companion:
             self.pomo_window.present()
             return
         win = Gtk.Window(title="Little Coder — Pomodoro", transient_for=self.window)
+        win.get_style_context().add_class("little-coder-dialog")
         win.set_keep_above(True)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=18)
+        title = Gtk.Label(label="Make room for focus", xalign=0)
+        title.get_style_context().add_class("section-title")
+        outer.pack_start(title, False, False, 0)
         self.pomo_stats = Gtk.Label(xalign=0)
         outer.pack_start(self.pomo_stats, False, False, 0)
         grid = Gtk.Grid(column_spacing=16, row_spacing=10)
@@ -256,12 +267,15 @@ class Companion:
             self.pomo_inputs[key] = check
             outer.pack_start(check, False, False, 0)
         note = Gtk.Label(label="An interval already started keeps its remaining time.\nApply & restart starts a fresh, paused focus cycle.\nClosing the app saves the timer; reopen and press Resume.", xalign=0)
+        note.get_style_context().add_class("dim-label")
         outer.pack_start(note, False, False, 0)
         controls = Gtk.Box(spacing=8)
         for label, callback in (("Apply & restart", self.restart_pomodoro),
                                 ("Apply", self.apply_pomodoro),
                                 ("Close", lambda *_: win.destroy())):
             button = Gtk.Button(label=label)
+            if label == "Apply":
+                button.get_style_context().add_class("suggested-action")
             button.connect("clicked", callback)
             controls.pack_start(button, True, True, 0)
         outer.pack_start(controls, False, False, 0)
@@ -315,6 +329,21 @@ class Companion:
         self.area.queue_draw()
         return False
 
+    def tooltip(self, _area, x, y, keyboard, tooltip):
+        scale = ui_scale(self.compact, self.scale_override)
+        action = self.renderer.hit(x / scale, y / scale)
+        if action:
+            label = self.renderer.tooltips.get(action)
+        elif y / scale >= (300 if self.compact else 416):
+            long_view = self.compact and self.game.state.long_view
+            goal = self.game.long_goal if long_view else self.game.project
+            stage = self.game.long_stage if long_view else self.game.stage
+            label = f"{goal.title}\n{goal.pitch}\n{stage}"
+        else:
+            label = "Drag the room to move · Right click for controls"
+        tooltip.set_text(label)
+        return True
+
     def leave(self, *_):
         self.renderer.hover = None
         self.area.queue_draw()
@@ -339,10 +368,15 @@ class Companion:
             self.goal_window.present()
             return
         win = Gtk.Window(title="Little Coder — the journey", transient_for=self.window)
+        win.get_style_context().add_class("little-coder-dialog")
         win.set_default_size(440, 540)
         win.set_keep_above(True)
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
+        heading = Gtk.Label(label="Build something that matters", xalign=0)
+        heading.get_style_context().add_class("section-title")
+        outer.pack_start(heading, False, False, 0)
         label = Gtk.Label(label="24 small projects + 8 long-term goals\nLong goals count real presses, without tool bonuses.", xalign=0)
+        label.get_style_context().add_class("dim-label")
         outer.pack_start(label, False, False, 0)
         auto = Gtk.Button(label="Follow small projects automatically")
         auto.connect("clicked", lambda *_: self.pick_goal(-1))
@@ -475,6 +509,7 @@ class Companion:
         self.game.tick()
         self.game.pomodoro.tick()
         self.persist()
+        Gtk.StyleContext.remove_provider_for_screen(self.window.get_screen(), self.style_provider)
         self.window.destroy()
         if Gtk.main_level():
             Gtk.main_quit()

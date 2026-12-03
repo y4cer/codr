@@ -3,6 +3,7 @@
 import math
 import cairo
 from .model import PROJECTS, THEMES
+from .design import palette
 
 WIDTH, HEIGHT, COMPACT_HEIGHT = 420, 640, 392
 
@@ -14,12 +15,7 @@ def ui_scale(compact=False, override=None):
 def window_size(compact=False, override=None):
     scale = ui_scale(compact, override)
     return round(WIDTH * scale), round((COMPACT_HEIGHT if compact else HEIGHT) * scale)
-BG = "171c24"
-PANEL = "202733"
-INK = "eee5d5"
-MUTED = "9ba8b5"
-GOLD = "f1c078"
-GREEN = "a7cfad"
+INK = palette(0).text
 
 
 def color(ctx, value, alpha=1):
@@ -43,7 +39,7 @@ def box(ctx, x, y, w, h, fill, radius=0):
 
 
 def text(ctx, value, x, y, size=12, fill=INK, bold=False, mono=False):
-    ctx.select_font_face("monospace" if mono else "sans-serif", cairo.FONT_SLANT_NORMAL,
+    ctx.select_font_face("monospace" if mono else "Cantarell", cairo.FONT_SLANT_NORMAL,
                          cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
     ctx.set_font_size(size)
     color(ctx, fill)
@@ -51,12 +47,13 @@ def text(ctx, value, x, y, size=12, fill=INK, bold=False, mono=False):
     ctx.show_text(str(value))
 
 
-def fitted_text(ctx, value, x, y, width, size=12, fill=INK):
-    ctx.select_font_face("sans-serif")
+def fitted_text(ctx, value, x, y, width, size=12, fill=INK, bold=False):
+    ctx.select_font_face("Cantarell", cairo.FONT_SLANT_NORMAL,
+                        cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
     ctx.set_font_size(size)
     while ctx.text_extents(value).x_advance > width and len(value) > 4:
         value = value[:-4] + "..."
-    text(ctx, value, x, y, size, fill)
+    text(ctx, value, x, y, size, fill, bold=bold)
 
 
 def scene(ctx, x, y, scale, game, t):
@@ -185,7 +182,9 @@ def scene(ctx, x, y, scale, game, t):
 class Renderer:
     def __init__(self):
         self.buttons = {}
+        self.tooltips = {}
         self.hover = None
+        self.colors = palette(0)
 
     def hit(self, x, y):
         for name, (bx, by, bw, bh) in self.buttons.items():
@@ -193,108 +192,158 @@ class Renderer:
                 return name
         return None
 
-    def button(self, ctx, name, label, x, y, w, h, accent=False):
-        self.buttons[name] = (x, y, w, h)
-        fill = ("eac591" if self.hover == name else GOLD) if accent else (
-            "3b4656" if self.hover == name else "2b3442")
-        box(ctx, x, y, w, h, fill, 8)
-        text(ctx, label, x + 12, y + h / 2 + 4, 12, BG if accent else INK, bold=accent)
+    def icon(self, ctx, name, x, y, fill):
+        """One 16px, 1.8px-stroke family; no font-dependent symbol glyphs."""
+        ctx.save()
+        ctx.translate(x, y)
+        color(ctx, fill)
+        ctx.set_line_width(1.8)
+        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+        if name == "close":
+            for points in ((3, 3, 13, 13), (13, 3, 3, 13)):
+                ctx.move_to(*points[:2]); ctx.line_to(*points[2:])
+        elif name == "pause":
+            for xx in (5, 11):
+                ctx.move_to(xx, 3); ctx.line_to(xx, 13)
+        elif name == "play":
+            ctx.move_to(4, 2); ctx.line_to(13, 8); ctx.line_to(4, 14); ctx.close_path()
+        elif name == "collapse":
+            ctx.move_to(3, 8); ctx.line_to(13, 8)
+        elif name == "expand":
+            for points in ((2, 6, 2, 2, 6, 2), (10, 14, 14, 14, 14, 10)):
+                ctx.move_to(*points[:2]); ctx.line_to(*points[2:4]); ctx.line_to(*points[4:])
+        elif name == "skip":
+            for xx in (2, 8):
+                ctx.move_to(xx, 3); ctx.line_to(xx+5, 8); ctx.line_to(xx, 13)
+        elif name == "settings":
+            for yy, xx in ((4, 5), (11, 11)):
+                ctx.move_to(1, yy); ctx.line_to(xx-2, yy)
+                ctx.move_to(xx+2, yy); ctx.line_to(15, yy)
+                ctx.move_to(xx+2, yy); ctx.arc(xx, yy, 2, 0, math.tau)
+        ctx.stroke()
+        ctx.restore()
 
-    def progress_bar(self, ctx, x, y, width, progress, target):
-        # Whole blocks only. There is deliberately no interpolation or easing.
+    def button(self, ctx, name, label, x, y, w, h, accent=False, icon=None, hint=None):
+        self.buttons[name] = (x, y, w, h)
+        self.tooltips[name] = hint or label
+        p = self.colors
+        fill = (p.text if self.hover == name else p.accent) if accent else (
+            p.hover if self.hover == name else p.control)
+        box(ctx, x, y, w, h, fill, 7)
+        ink = p.background if accent else p.text
+        if icon:
+            self.icon(ctx, icon, x+(w-16)/2, y+(h-16)/2, ink)
+        else:
+            ctx.select_font_face("Cantarell", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            ctx.set_font_size(15)
+            ext = ctx.text_extents(label)
+            text(ctx, label, x+(w-ext.width)/2-ext.x_bearing,
+                 y+(h-ext.height)/2-ext.y_bearing, 15, ink, bold=True)
+
+    def progress_bar(self, ctx, x, y, width, progress, target, height=6, fill=None):
+        # Whole blocks only. Never tween or animate numeric progress.
         blocks, gap = 40, 2
         unit = (width - gap * (blocks - 1)) / blocks
         filled = min(blocks, progress * blocks // target)
         for i in range(blocks):
-            box(ctx, x + i * (unit + gap), y, unit, 7,
-                GREEN if i < filled else "394151")
+            box(ctx, x+i*(unit+gap), y, unit, height,
+                (fill or self.colors.success) if i < filled else self.colors.track, 1)
 
-    def pomodoro(self, ctx, timer, y):
-        s = timer.state
-        box(ctx, 20, y, 380, 48, PANEL, 8)
-        text(ctx, timer.label, 30, y + 17, 10, GREEN if s.phase != "focus" else GOLD, bold=True)
+    def room(self, ctx, game, t, compact):
+        x, y, scale = (67.5, 48, 1.5) if compact else (20, 68, 2)
+        # Pixel art is the illustration; UI colors/typography are kept separate.
+        scene(ctx, x, y, scale, game, t)
+
+    def pomodoro(self, ctx, timer, y, compact=False):
+        s, p = timer.state, self.colors
+        height = 64 if compact else 88
+        box(ctx, 20, y, 380, height, p.surface, 10)
+        accent = p.accent if s.phase == "focus" else p.success
         cycle = min(s.interval, s.cycle + (s.phase == "focus"))
-        text(ctx, f"{cycle}/{s.interval}  {'running' if timer.running else 'ready' if s.remaining == s.duration else 'paused'}",
-             30, y + 34, 10, MUTED)
-        text(ctx, timer.display_time, 130, y + 30, 21, INK, mono=True, bold=True)
-        self.button(ctx, "pomo_toggle", timer.button_label, 218, y + 7, 76, 30, accent=True)
-        if s.phase != "focus":
-            self.button(ctx, "pomo_skip", ">>", 302, y + 7, 44, 30)
-        self.button(ctx, "pomo_settings", "...", 354, y + 7, 36, 30)
-        self.progress_bar(ctx, 30, y + 40, 360, s.duration - math.ceil(s.remaining), s.duration)
+        text(ctx, timer.label, 32, y+19, 12, accent, bold=True)
+        text(ctx, f"{cycle}/{s.interval}", 164, y+19, 12, p.muted, mono=True)
+        text(ctx, timer.display_time, 32, y+(49 if compact else 62),
+             28 if compact else 36, p.text, mono=True, bold=True)
+        state = "Running" if timer.running else "Ready" if s.remaining == s.duration else "Paused"
+        if compact:
+            text(ctx, state, 145, y+47, 12, p.muted)
+            self.button(ctx, "pomo_toggle", timer.button_label, 214, y+17, 88, 36, accent=True,
+                        hint=f"{timer.button_label} Pomodoro timer")
+            if s.phase != "focus":
+                self.button(ctx, "pomo_skip", "", 310, y+17, 36, 36, icon="skip", hint="Skip this break")
+            self.button(ctx, "pomo_settings", "", 354, y+17, 36, 36, icon="settings", hint="Pomodoro settings and statistics")
+        else:
+            text(ctx, state, 210, y+19, 12, p.muted)
+            self.button(ctx, "pomo_toggle", timer.button_label, 238, y+32, 104, 38, accent=True,
+                        hint=f"{timer.button_label} Pomodoro timer")
+            self.button(ctx, "pomo_settings", "", 354, y+8, 36, 32, icon="settings", hint="Pomodoro settings and statistics")
+            if s.phase != "focus":
+                self.button(ctx, "pomo_skip", "", 354, y+44, 36, 32, icon="skip", hint="Skip this break")
+        self.progress_bar(ctx, 32, y+height-8, 356, s.duration-math.ceil(s.remaining), s.duration, 3, accent)
 
     def draw(self, ctx, game, t, compact=False, source="X11", demo=False):
-        self.buttons = {}
+        self.buttons, self.tooltips = {}, {}
+        self.colors = p = palette(game.state.theme)
         h = COMPACT_HEIGHT if compact else HEIGHT
         ctx.set_operator(cairo.OPERATOR_SOURCE)
         ctx.set_source_rgba(0, 0, 0, 0)
         ctx.paint()
         ctx.set_operator(cairo.OPERATOR_OVER)
-        box(ctx, 0, 0, WIDTH, h, BG, 16)
-        p = game.project
-        points = f"{game.state.progress:,} / {p.target:,}"
-        percent = game.state.progress * 100 // p.target
-        status = "PAUSED" if game.paused else "DEMO" if demo else "CONNECTED" if game.connected else "WAITING"
-        mood = "taking a breather" if game.paused else "building with you" if game.active else "ready when you are"
+        box(ctx, 0, 0, WIDTH, h, p.background, 18)
+        # Brand and window actions stay at the same top-right anchor in both views.
+        color(ctx, p.success if game.active else p.accent)
+        ctx.arc(24, 28, 3, 0, math.tau); ctx.fill()
+        text(ctx, "little coder", 36, 34, 20, p.text, bold=True)
+        if compact:
+            self.button(ctx, "pause", "", 276, 10, 36, 36,
+                        icon="play" if game.paused else "pause", hint="Resume key counting" if game.paused else "Pause key counting")
+        self.button(ctx, "compact", "", 320, 10, 36, 36,
+                    icon="expand" if compact else "collapse", hint="Expand window" if compact else "Compact window")
+        self.button(ctx, "quit", "", 364, 10, 36, 36, icon="close", hint="Save and quit")
+        self.room(ctx, game, t, compact)
+        self.pomodoro(ctx, game.pomodoro, 236 if compact else 316, compact)
         if compact:
             long_view = bool(game.state.long_view)
-            goal = game.long_goal if long_view else p
+            goal = game.long_goal if long_view else game.project
             progress = game.long_progress if long_view else game.state.progress
-            count = len(goal.stages)
             step = game.long_stage_index if long_view else game.stage_index
             stage = game.long_stage if long_view else game.stage
-            percent = progress * 100 // goal.target
-            text(ctx, "little coder", 20, 28, 17, bold=True)
-            box(ctx, 167, 19, 6, 6, GREEN if game.connected and not game.paused else GOLD, 2)
-            text(ctx, status, 181, 26, 10, MUTED)
-            self.button(ctx, "pause", ">" if game.paused else "||", 296, 10, 29, 28)
-            self.button(ctx, "compact", "+", 334, 10, 29, 28)
-            self.button(ctx, "quit", "x", 371, 10, 29, 28)
-            scene(ctx, 58, 43, 1.6, game, t)
-            self.pomodoro(ctx, game.pomodoro, 238)
-            fitted_text(ctx, goal.title, 20, 309, 280, 17, INK)
-            self.button(ctx, "view", "< daily" if long_view else "long >", 315, 290, 85, 25)
-            self.progress_bar(ctx, 20, 323, 380, progress, goal.target)
+            fitted_text(ctx, goal.title, 20, 330, 276, 19, p.text, bold=True)
+            self.button(ctx, "view", "Daily" if long_view else "Long term", 308, 308, 92, 32,
+                        hint="Show small project" if long_view else "Show long-term goal")
+            self.progress_bar(ctx, 20, 344, 380, progress, goal.target)
             units = "keys" if long_view else "work"
-            fitted_text(ctx, f"{progress:,} / {goal.target:,} {units}", 20, 351, 320, 14, GOLD)
-            text(ctx, f"{percent}%", 355, 351, 13, MUTED)
-            fitted_text(ctx, f"{step + 1}/{count}  {stage}", 20, 376, 380, 14, MUTED)
+            fitted_text(ctx, f"{progress:,} / {goal.target:,} {units}", 20, 367, 322, 16, p.success)
+            text(ctx, f"{progress*100//goal.target}%", 355, 367, 14, p.muted, mono=True)
+            fitted_text(ctx, f"{step+1}/{len(goal.stages)}  {stage}", 20, 385, 380, 14, p.muted)
             return
-        # Header and room.
-        box(ctx, 20, 22, 26, 26, GOLD, 7)
-        text(ctx, ">_", 24, 40, 12, BG, bold=True, mono=True)
-        text(ctx, "little coder", 57, 35, 18, bold=True)
-        text(ctx, "a quiet corner for your code", 57, 53, 12, MUTED)
-        self.button(ctx, "compact", "-", 334, 22, 29, 28)
-        self.button(ctx, "quit", "x", 371, 22, 29, 28)
-        box(ctx, 21, 70, 5, 5, GREEN if game.connected and not game.paused else GOLD, 2)
-        text(ctx, status, 33, 76, 11, MUTED, mono=True)
-        text(ctx, f"{source} / local only", 276, 76, 10, MUTED)
-        scene(ctx, 58, 90, 1.6, game, t)
-        self.pomodoro(ctx, game.pomodoro, 286)
-        text(ctx, mood, 21, 352, 13, GOLD)
-        text(ctx, f"{game.state.coins} coins", 310, 352, 12, GOLD)
-        box(ctx, 20, 367, 380, 140, PANEL, 10)
-        text(ctx, f"GOAL {game.state.project + 1:02d} / {len(PROJECTS)}", 34, 388, 11, MUTED, mono=True)
-        text(ctx, f"+{p.reward} coins", 305, 388, 12, GOLD)
-        text(ctx, p.title, 34, 412, 21, bold=True)
-        fitted_text(ctx, p.pitch, 34, 432, 352, 12, MUTED)
-        fitted_text(ctx, f"{game.stage_index + 1}/4  {game.stage}", 34, 453, 352, 14, GREEN)
-        self.progress_bar(ctx, 34, 466, 352, game.state.progress, p.target)
-        text(ctx, points + " work", 34, 495, 13, GOLD, mono=True)
-        text(ctx, f"{percent}%", 342, 495, 12, MUTED, mono=True)
-        box(ctx, 20, 516, 380, 60, PANEL, 8)
-        self.buttons["long_goals"] = (20, 516, 380, 60)
-        text(ctx, game.long_goal.title, 32, 536, 14, bold=True)
-        text(ctx, f"{game.long_progress * 100 // game.long_goal.target}%", 350, 536, 12, GOLD)
-        fitted_text(ctx, f"LONG TERM  {game.long_progress:,} / {game.long_goal.target:,} keys", 32, 553, 352, 11, MUTED)
-        self.progress_bar(ctx, 32, 562, 352, game.long_progress, game.long_goal.target)
-        self.button(ctx, "upgrade", "Max tools" if game.state.tools >= 10 else f"Tools / {game.upgrade_cost}",
-                    20, 585, 112, 28, accent=True)
-        self.button(ctx, "project", "Goals", 140, 585, 67, 28)
-        self.button(ctx, "theme", THEMES[game.state.theme], 215, 585, 103, 28)
-        self.button(ctx, "pause", "resume" if game.paused else "pause", 326, 585, 74, 28)
-        fitted_text(ctx, game.notice, 21, 634, 378, 11, MUTED)
+        # Quiet status line; technical source information belongs in diagnostics.
+        fitted_text(ctx, "Demo · sample progress" if demo else game.notice,
+                    20, 55, 380, 13, p.muted)
+        goal = game.project
+        text(ctx, "ON YOUR DESK", 20, 432, 12, p.muted, bold=True)
+        fitted_text(ctx, f"{game.state.coins:,} coins", 296, 432, 104, 12, p.accent)
+        fitted_text(ctx, goal.title, 20, 458, 380, 23, p.text, bold=True)
+        fitted_text(ctx, f"{game.stage_index+1}/4  {game.stage}", 20, 481, 380, 15, p.muted)
+        self.progress_bar(ctx, 20, 491, 380, game.state.progress, goal.target)
+        text(ctx, f"{game.state.progress:,} / {goal.target:,} work", 20, 518, 15, p.success, mono=True)
+        text(ctx, f"{game.state.progress*100//goal.target}%", 355, 518, 14, p.muted, mono=True)
+        # Long goal is an operable row, visually quieter than the current project.
+        box(ctx, 20, 531, 380, 1, p.line)
+        if self.hover == "long_goals":
+            box(ctx, 16, 535, 388, 52, p.surface, 7)
+        self.buttons["long_goals"] = (20, 535, 380, 52)
+        self.tooltips["long_goals"] = "Choose a long-term goal"
+        fitted_text(ctx, game.long_goal.title, 20, 553, 294, 17, p.text, bold=True)
+        text(ctx, f"{game.long_progress*100//game.long_goal.target}%", 355, 553, 14, p.success, mono=True)
+        fitted_text(ctx, f"LONG TERM  {game.long_progress:,} / {game.long_goal.target:,} keys", 20, 575, 380, 13, p.muted)
+        self.progress_bar(ctx, 20, 583, 380, game.long_progress, game.long_goal.target, 3)
+        self.button(ctx, "upgrade", "Tools max" if game.state.tools >= 10 else f"Tools · {game.upgrade_cost}",
+                    20, 600, 112, 32, hint=f"Upgrade tools · you have {game.state.coins} coins")
+        self.button(ctx, "project", "Goals", 140, 600, 72, 32, hint="Browse all 24 small projects")
+        self.button(ctx, "theme", THEMES[game.state.theme].title(), 220, 600, 100, 32, hint="Change room and interface colors")
+        self.button(ctx, "pause", "Resume" if game.paused else "Pause", 328, 600, 72, 32,
+                    hint="Resume key counting" if game.paused else "Pause key counting")
 
 
 def preview(path, game, compact=False, scale=None):
