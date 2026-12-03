@@ -281,7 +281,7 @@ class Renderer:
                 self.button(ctx, "pomo_skip", "", 354, y+44, 36, 32, icon="skip", hint="Skip this break")
         self.progress_bar(ctx, 32, y+height-8, 356, s.duration-math.ceil(s.remaining), s.duration, 3, accent)
 
-    def draw(self, ctx, game, t, compact=False, demo=False):
+    def draw(self, ctx, game, t, compact=False, demo=False, error=None):
         self.buttons, self.tooltips = {}, {}
         self.colors = p = palette(game.state.theme)
         h = COMPACT_HEIGHT if compact else HEIGHT
@@ -301,6 +301,9 @@ class Renderer:
                     icon="expand" if compact else "collapse", hint="Expand window" if compact else "Compact window")
         self.button(ctx, "quit", "", 364, 10, 36, 36, icon="close", hint="Save and quit")
         self.room(ctx, game, t, compact)
+        if compact and error:
+            box(ctx, 20, 48, 380, 30, p.surface, 6)
+            fitted_text(ctx, error, 28, 68, 364, 14, p.accent)
         self.pomodoro(ctx, game.pomodoro, 236 if compact else 316, compact)
         if compact:
             long_view = bool(game.state.long_view)
@@ -318,7 +321,7 @@ class Renderer:
             fitted_text(ctx, f"{step+1}/{len(goal.stages)}  {stage}", 20, 385, 380, 14, p.muted)
             return
         # Quiet status line; technical source information belongs in diagnostics.
-        fitted_text(ctx, "Demo · sample progress" if demo else game.notice,
+        fitted_text(ctx, error or ("Demo · sample progress" if demo else game.notice),
                     20, 55, 380, 13, p.muted)
         goal = game.project
         text(ctx, "ON YOUR DESK", 20, 432, 12, p.muted, bold=True)

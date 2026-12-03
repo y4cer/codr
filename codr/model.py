@@ -44,7 +44,11 @@ class State:
         path = Path(path)
         if not path.exists():
             return cls()
-        raw = json.loads(path.read_text())
+        return cls.from_dict(json.loads(path.read_text()))
+
+    @classmethod
+    def from_dict(cls, raw):
+        """Validate and migrate a decoded save before constructing game state."""
         if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw["version"] not in (1, 2):
             raise ValueError("unsupported save format")
         legacy = raw["version"] == 1
@@ -95,8 +99,16 @@ class State:
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        previous = None
+        if path.exists():
+            previous = path.read_bytes()
+            raw = json.loads(previous)
+            # Do not silently overwrite a file corrupted after the app started.
+            self.from_dict(raw)
+            if raw["version"] != 1:
+                previous = None
         # Keep the original seconds-based save on the first v2 write.
-        if path.exists() and json.loads(path.read_text()).get("version") == 1:
+        if previous is not None:
             backup = path.with_name(path.name + ".v1.bak")
             try:
                 backup_fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -104,7 +116,7 @@ class State:
                 pass
             else:
                 with os.fdopen(backup_fd, "wb") as stream:
-                    stream.write(path.read_bytes())
+                    stream.write(previous)
                     stream.flush()
                     os.fsync(stream.fileno())
         fd, tmp = tempfile.mkstemp(prefix=".state-", dir=path.parent)
@@ -196,7 +208,7 @@ class Game:
         return True
 
     def queue_project(self, index):
-        if index != -1 and index not in range(self.state.unlocked + 1):
+        if type(index) is not int or index not in range(-1, self.state.unlocked + 1):
             return False
         self.state.queued_project = index
         if index >= 0 and self.state.progress == 0:
@@ -267,8 +279,3 @@ class Game:
             self.state.coins -= self.upgrade_cost
             self.state.tools += 1
             self.notice = f"Tools upgraded: +{self.speed} work per key."
-
-    def next_project(self):
-        choices = [-1] + [i for i in range(self.state.unlocked + 1) if i != self.state.project]
-        current = self.state.queued_project
-        self.queue_project(choices[(choices.index(current) + 1) % len(choices)])

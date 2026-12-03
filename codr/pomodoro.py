@@ -1,6 +1,6 @@
 """Pomodoro state machine. Monotonic time, no background or offline sessions."""
 
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 from datetime import date
 import math
 import time
@@ -79,7 +79,11 @@ class Pomodoro:
 
     @property
     def button_label(self):
-        return "Pause" if self.running else "Resume" if self.state.remaining < self.state.duration else "Start"
+        if self.running:
+            return "Pause"
+        if self.state.remaining < self.state.duration:
+            return "Resume"
+        return "Start"
 
     def begin_phase(self, phase, running=False):
         s = self.state
@@ -113,8 +117,10 @@ class Pomodoro:
         return finished
 
     def toggle(self):
+        should_run = not self.running
         finished = self.tick()
-        self.running = not self.running
+        # Preserve the clicked action even if tick just changed the phase.
+        self.running = should_run
         self.deadline = self.clock() + self.state.remaining if self.running else None
         return finished
 
@@ -136,7 +142,6 @@ class Pomodoro:
         if not settings.keys() <= allowed:
             raise ValueError("unknown Pomodoro setting")
         # Validate before modifying anything. Current duration/remaining are kept.
-        from dataclasses import asdict
         PomodoroState.load(dict(asdict(self.state), **settings))
         fresh = not self.running and self.state.remaining == self.state.duration
         for name, value in settings.items():

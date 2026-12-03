@@ -124,25 +124,33 @@ class X11Source:
     def __init__(self):
         self.process = None
         self.buffer = bytearray()
+        self.pending = []
 
     def start(self):
         self.process = subprocess.Popen(
             [sys.executable, "-m", "codr.xinput"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
         )
-        os.set_blocking(self.process.stdout.fileno(), False)
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            for event in self._read():
-                if event == {"ready": True}:
+        try:
+            os.set_blocking(self.process.stdout.fileno(), False)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                ready = False
+                for event in self._read():
+                    if event == {"ready": True}:
+                        ready = True
+                    else:
+                        self.pending.append(event)
+                if ready:
                     return self
-            if self.process.poll() is not None:
-                error = self.process.stderr.read().decode(errors="replace").strip()
-                self.close()
-                raise RuntimeError(error or "XInput2 helper exited")
-            select.select([self.process.stdout], [], [], 0.05)
-        self.close()
-        raise RuntimeError("XInput2 startup timed out")
+                if self.process.poll() is not None:
+                    error = self.process.stderr.read().decode(errors="replace").strip()
+                    raise RuntimeError(error or "XInput2 helper exited")
+                select.select([self.process.stdout], [], [], 0.05)
+            raise RuntimeError("XInput2 startup timed out")
+        except BaseException:
+            self.close()
+            raise
 
     def _read(self):
         events = []
@@ -162,12 +170,16 @@ class X11Source:
 
     def drain(self, game):
         game.tick()
-        for event in self._read():
+        events = self.pending + self._read()
+        self.pending = []
+        for event in events:
             game.receive(event)
         if self.process.poll() is not None:
             raise RuntimeError("Keyboard connection lost. Restart Little Coder from your X11 session.")
 
     def close(self):
+        self.pending.clear()
+        self.buffer.clear()
         if self.process:
             if self.process.poll() is None:
                 self.process.terminate()

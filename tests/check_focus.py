@@ -89,9 +89,9 @@ def verify():
         app.window.get_display().sync()
         assert_no_input_protocol()
         # An explicitly opened catalog remains a normal focusable dialog.
-        app.show_goals()
-        app.goal_window.get_display().sync()
-        assert app.goal_window.get_accept_focus()
+        app.goals.show()
+        app.goals.window.get_display().sync()
+        assert app.goals.window.get_accept_focus()
     except Exception as exc:
         errors.append(exc)
     finally:

@@ -39,6 +39,18 @@ class TimerTests(unittest.TestCase):
         self.assertTrue(t.running)
         self.assertIsNone(t.tick())
 
+    def test_pause_on_phase_boundary_never_starts_the_next_interval(self):
+        for phase in ('focus', 'short', 'long'):
+            for auto_start in (False, True):
+                with self.subTest(phase=phase, auto_start=auto_start):
+                    timer = Pomodoro(clock=lambda: self.now)
+                    timer.configure(auto_focus=auto_start, auto_break=auto_start)
+                    timer.begin_phase(phase, running=True)
+                    self.now += timer.state.duration
+                    self.assertEqual(timer.toggle(), phase)
+                    self.assertFalse(timer.running)
+                    self.assertEqual(timer.state.remaining, timer.state.duration)
+
     def test_four_focus_sessions_and_long_break_then_new_cycle(self):
         t = self.timer
         for i in range(4):

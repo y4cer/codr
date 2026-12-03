@@ -91,6 +91,11 @@ class GameTests(unittest.TestCase):
         self.assertFalse(self.game.queue_project(23))
         self.assertEqual(self.game.state.queued_project, -1)
 
+    def test_project_selection_rejects_non_integer_indices(self):
+        for index in (True, 0.0, None, '0', -2):
+            self.assertFalse(self.game.queue_project(index))
+        self.assertEqual(self.game.state, State())
+
     def test_stages_change_at_exact_boundaries(self):
         for expected in range(4):
             self.game.state.progress = expected * 60

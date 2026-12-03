@@ -61,9 +61,9 @@ with tempfile.TemporaryDirectory() as folder:
         lambda: click("upgrade"),
         lambda: assert_equal((game.state.tools, game.state.coins), (1, 60)),
         lambda: click("project"),
-        lambda: assert_equal(len(app.goal_buttons), 24),
-        lambda: assert_equal(app.goal_buttons[23].get_sensitive(), False),
-        lambda: app.goal_buttons[1].clicked(),
+        lambda: assert_equal(len(app.goals.buttons), 24),
+        lambda: assert_equal(app.goals.buttons[23].get_sensitive(), False),
+        lambda: app.goals.buttons[1].clicked(),
         lambda: assert_equal(game.state.project, 1),
         lambda: click("theme"),
         lambda: assert_equal(game.state.theme, 1),
@@ -76,9 +76,9 @@ with tempfile.TemporaryDirectory() as folder:
         lambda: assert_equal(game.long_progress, 1),
         screenshot,
         lambda: click("long_goals"),
-        lambda: assert_equal(len(app.long_buttons), 8),
-        lambda: assert_equal(app.goal_notebook.get_current_page(), 1),
-        lambda: app.long_buttons[6].clicked(),
+        lambda: assert_equal(len(app.goals.long_buttons), 8),
+        lambda: assert_equal(app.goals.notebook.get_current_page(), 1),
+        lambda: app.goals.long_buttons[6].clicked(),
         lambda: assert_equal(game.state.long_goal, 6),
         lambda: click("compact"),
         lambda: assert_equal(tuple(app.window.get_size()), (300, 280)),
@@ -95,6 +95,10 @@ with tempfile.TemporaryDirectory() as folder:
         lambda: click("compact"),
         lambda: assert_equal(tuple(app.window.get_size()), (336, 512)),
         lambda: (app.persist(), assert_equal(State.load(path), game.state)),
+        # A save corrupted after launch must not break Quit or helper cleanup.
+        lambda: path.write_text('{broken'),
+        lambda: app.persist(),
+        lambda: assert_equal(app.save_error.startswith('Cannot save:'), True),
         lambda: click("quit"),
     ]
     steps = iter(steps_list)
@@ -121,6 +125,9 @@ with tempfile.TemporaryDirectory() as folder:
     GLib.timeout_add(250, step)
     GLib.timeout_add_seconds(15, app.close)
     Gtk.main()
+    assert app.closed
+    assert source.process is None
+    assert path.read_text() == '{broken', "Corrupt save was overwritten during close"
     source.close()
     x.XCloseDisplay(connection)
 

@@ -10,7 +10,8 @@ if not os.environ.get('LITTLE_CODER_TEST_DISPLAY') or os.environ.get('LITTLE_COD
     raise SystemExit('Use a disposable X display and dbus-run-session; see README.')
 os.environ['DISPLAY'] = os.environ['LITTLE_CODER_TEST_DISPLAY']
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from codr.app import Companion, Gtk, Gio, GLib
+from codr.app import Companion, Gtk, GLib
+from gi.repository import Gio
 from codr.art import ui_scale
 from codr.model import Game, State
 from codr.xinput import library
@@ -77,14 +78,14 @@ with tempfile.TemporaryDirectory() as folder:
         app.update()
 
     def settings():
-        check(app.pomo_window.get_accept_focus(), True)
-        app.pomo_inputs['focus_minutes'].set_value(1)
-        app.pomo_inputs['short_minutes'].set_value(1)
-        app.pomo_inputs['long_minutes'].set_value(2)
-        app.pomo_inputs['interval'].set_value(2)
-        app.apply_pomodoro()
+        check(app.settings.window.get_accept_focus(), True)
+        app.settings.inputs['focus_minutes'].set_value(1)
+        app.settings.inputs['short_minutes'].set_value(1)
+        app.settings.inputs['long_minutes'].set_value(2)
+        app.settings.inputs['interval'].set_value(2)
+        app.settings.apply()
         check(t.state.remaining, 60)
-        app.pomo_window.destroy()
+        app.settings.window.destroy()
 
     steps = [set_focus, lambda: click('pomo_settings'), settings, set_focus,
         lambda: click('pomo_toggle'), lambda: check(t.running, True),
@@ -105,9 +106,9 @@ with tempfile.TemporaryDirectory() as folder:
         lambda: click('pomo_toggle'), lambda: advance(12),
         lambda: (app.persist(), check(State.load(path).pomodoro.remaining, 48)),
         lambda: click('pomo_settings'),
-        lambda: check('Today: 2 sessions' in app.pomo_stats.get_text(), True),
-        lambda: app.pomo_inputs['notifications'].set_active(False),
-        lambda: app.apply_pomodoro(), lambda: app.pomo_window.destroy(), set_focus,
+        lambda: check('Today: 2 sessions' in app.settings.stats.get_text(), True),
+        lambda: app.settings.inputs['notifications'].set_active(False),
+        lambda: app.settings.apply(), lambda: app.settings.window.destroy(), set_focus,
         lambda: advance(48), lambda: check(len(notifications), 3), check_focus,
         lambda: check(game.state.progress, 0), lambda: click('quit')]
     sequence = iter(steps)
