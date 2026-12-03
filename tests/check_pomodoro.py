@@ -10,10 +10,10 @@ if not os.environ.get('LITTLE_CODER_TEST_DISPLAY') or os.environ.get('LITTLE_COD
     raise SystemExit('Use a disposable X display and dbus-run-session; see README.')
 os.environ['DISPLAY'] = os.environ['LITTLE_CODER_TEST_DISPLAY']
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from little_coder.app import Companion, Gtk, Gio, GLib
-from little_coder.art import ui_scale
-from little_coder.model import Game, State
-from little_coder.xinput import library
+from codr.app import Companion, Gtk, Gio, GLib
+from codr.art import ui_scale
+from codr.model import Game, State
+from codr.xinput import library
 
 # A private notification server: exercises the actual asynchronous Notify call.
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)

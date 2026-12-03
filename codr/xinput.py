@@ -127,7 +127,7 @@ class X11Source:
 
     def start(self):
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "little_coder.xinput"],
+            [sys.executable, "-m", "codr.xinput"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
         )
         os.set_blocking(self.process.stdout.fileno(), False)

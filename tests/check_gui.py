@@ -12,10 +12,10 @@ if not display:
 os.environ["DISPLAY"] = display
 os.environ["XDG_SESSION_TYPE"] = "x11"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from little_coder.app import Companion, Gtk, Gdk, GLib
-from little_coder.art import ui_scale, window_size
-from little_coder.model import Game, State
-from little_coder.xinput import X11Source, library
+from codr.app import Companion, Gtk, Gdk, GLib
+from codr.art import ui_scale, window_size
+from codr.model import Game, State
+from codr.xinput import X11Source, library
 
 x = library("X11", [("XOpenDisplay", C.c_void_p, [C.c_char_p]),
                      ("XSync", C.c_int, [C.c_void_p, C.c_int]),

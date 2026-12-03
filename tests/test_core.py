@@ -7,9 +7,9 @@ import tempfile
 import time
 import unittest
 
-from little_coder.model import Game, State
-from little_coder.ipc import ActivityServer
-from little_coder.xinput import physical_press, RAW_KEY_PRESS, KEY_REPEAT
+from codr.model import Game, State
+from codr.ipc import ActivityServer
+from codr.xinput import physical_press, RAW_KEY_PRESS, KEY_REPEAT
 
 
 class Clock:
@@ -172,7 +172,7 @@ class SaveTests(unittest.TestCase):
                 backup.unlink()
 
     def test_all_goals_are_reachable_in_the_automatic_journey(self):
-        from little_coder.goals import PROJECTS
+        from codr.goals import PROJECTS
         game = Game()
         self.assertEqual(len(PROJECTS), 24)
         self.assertEqual(len({p.title for p in PROJECTS}), 24)
@@ -237,7 +237,7 @@ class LongGoalTests(unittest.TestCase):
         self.assertEqual(game.long_progress, 0)
 
     def test_long_goals_have_meaningful_scale_and_milestones(self):
-        from little_coder.goals import LONG_GOALS
+        from codr.goals import LONG_GOALS
         self.assertEqual(len(LONG_GOALS), 8)
         for goal in LONG_GOALS:
             self.assertGreaterEqual(goal.target, 500_000)

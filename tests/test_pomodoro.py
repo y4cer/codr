@@ -7,8 +7,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from little_coder.model import Game, State
-from little_coder.pomodoro import Pomodoro, PomodoroState
+from codr.model import Game, State
+from codr.pomodoro import Pomodoro, PomodoroState
 
 
 class TimerTests(unittest.TestCase):

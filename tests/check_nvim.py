@@ -8,8 +8,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from little_coder.ipc import ActivityServer
-from little_coder.model import Game
+from codr.ipc import ActivityServer
+from codr.model import Game
 
 root = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as folder:
@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as folder:
     script = folder / "check.lua"
     script.write_text('''
 vim.opt.runtimepath:append(vim.env.LITTLE_CODER_NVIM_PATH)
-local companion = require('little_coder')
+local companion = require('codr')
 companion.setup({ socket = vim.env.LITTLE_CODER_TEST_SOCKET })
 vim.cmd('enew')
 vim.wait(1300, function() return false end, 50)

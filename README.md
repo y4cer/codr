@@ -217,7 +217,7 @@ Globally Active. Удаление выполняется при создании
 
 ```lua
 vim.opt.runtimepath:append(vim.fn.expand('~/work/codr/nvim'))
-require('little_coder').setup()
+require('codr').setup()
 ```
 
 Плагин передаёт только число действий и сохранений в обычных редактируемых

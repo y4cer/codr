@@ -32,7 +32,7 @@ implementation uses its general quick-reference rules and the existing GTK model
 - Display uses Cantarell with the system font fallback; numbers use monospace.
 - A small Cairo line-icon family replaces ambiguous text glyphs for window controls,
   timer settings and skipping breaks. Controls have descriptive hover labels.
-- Colors are semantic and shared with GTK dialogs in `little_coder/design.py`.
+- Colors are semantic and shared with GTK dialogs in `codr/design.py`.
   Midnight, forest and plum now color the whole interface as well as the room.
 - Native settings/catalog preserve native buttons, focus outlines and keyboard behavior.
 

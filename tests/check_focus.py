@@ -12,9 +12,9 @@ if not display:
 os.environ["DISPLAY"] = display
 os.environ["XDG_SESSION_TYPE"] = "x11"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from little_coder.app import Companion, Gtk, GLib
-from little_coder.model import Game
-from little_coder.xinput import X11Source, library
+from codr.app import Companion, Gtk, GLib
+from codr.model import Game
+from codr.xinput import X11Source, library
 import gi
 gi.require_version("GdkX11", "3.0")
 from gi.repository import GdkX11

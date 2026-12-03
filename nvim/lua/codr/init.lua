@@ -1,7 +1,7 @@
 -- No text, key values, filenames, or diagnostics leave Neovim.
 local M = {}
 local uv = vim.uv or vim.loop
-local ns = vim.api.nvim_create_namespace('little_coder')
+local ns = vim.api.nvim_create_namespace('codr')
 local timer, pipe, group
 local pending = { keys = 0, saves = 0 }
 local enabled, connected, connecting = false, false, false

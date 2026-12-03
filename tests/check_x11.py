@@ -11,8 +11,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from little_coder.model import Game
-from little_coder.xinput import X11Source, library
+from codr.model import Game
+from codr.xinput import X11Source, library
 
 display = os.environ.get("LITTLE_CODER_TEST_DISPLAY")
 if not display:
