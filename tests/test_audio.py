@@ -1,15 +1,17 @@
 """Audio continuity, old saves and worker failure/restart without audible output."""
 
+from array import array
+import math
+import sys
 import threading
 import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 
 from codr.audio import AudioPlayer
 from codr.model import State
-from codr.synthesis import GAINS, Mixer, RATE
+from codr.synthesis import Envelope, GAINS, RATE, RainEnvelope, SoundGraph, drop_kernel, noise_kernel
 
 
 class SoundStateTests(unittest.TestCase):
@@ -29,41 +31,134 @@ class SoundStateTests(unittest.TestCase):
 
 
 class SynthesisTests(unittest.TestCase):
-    def test_output_is_independent_of_audio_buffer_boundaries(self):
-        whole = Mixer(seed=17).render(3 * RATE, 0, 50, True)
-        mixer = Mixer(seed=17)
-        parts = []
-        remaining = len(whole)
-        while remaining:
-            count = min(997, remaining)
-            parts.append(mixer.render(count, 0, 50, True))
-            remaining -= count
-        np.testing.assert_allclose(np.concatenate(parts), whole, atol=1e-7)
+    def test_filter_energy_and_noise_spectrum(self):
+        for args in ((1, 60, 850), (2, 45, 1800), (.6, 250, 4600), (1.6, 70, 1100)):
+            kernel = noise_kernel(*args)
+            self.assertTrue(all(math.isfinite(x) for x in kernel))
+            self.assertAlmostEqual(sum(x*x for x in kernel), 1, places=10)
+            power, low, high = args
+            measured, expected = [], []
+            for frequency in (100, 300, 1000, 4000):
+                angle = math.tau * frequency / RATE
+                response = sum(x * complex(math.cos(angle*i), -math.sin(angle*i)) for i, x in enumerate(kernel))
+                measured.append(abs(response))
+                expected.append(max(frequency, low)**(-power/2) * frequency / math.hypot(frequency, low)
+                                / math.sqrt(1 + (frequency/high)**4))
+            for actual, wanted in zip(measured, expected):
+                difference = 20 * math.log10((actual / measured[1]) / (wanted / expected[1]))
+                self.assertLess(abs(difference), .6)
+        self.assertAlmostEqual(sum(x*x for x in drop_kernel()), 1, places=10)
 
-    def test_approved_tone_frequencies_and_absolute_level(self):
-        audio = Mixer(seed=18).render(5 * RATE, 0, 50, True)[3 * RATE:]
-        spectrum = np.abs(np.fft.rfft(audio, axis=0))
-        frequencies = np.fft.rfftfreq(len(audio), 1 / RATE)
-        expected = 0.7 * 10 ** (7 / 20) * GAINS[0] * 0.5
-        for channel, frequency in enumerate((215, 225)):
-            peak = np.argmax(spectrum[:, channel])
-            self.assertEqual(frequencies[peak], frequency)
-            self.assertAlmostEqual(2 * spectrum[peak, channel] / len(audio), expected, delta=0.002)
+    def test_rapid_ramp_reversals_are_continuous(self):
+        import gi
+        gi.require_version('Gst', '1.0')
+        gi.require_version('GstController', '1.0')
+        from gi.repository import Gst, GstController
+        Gst.init(None)
+        element = Gst.ElementFactory.make('volume')
+        ramp = Envelope(element, GstController)
+        ramp.ramp(0, .7, Gst.SECOND)
+        midway = ramp.value(Gst.SECOND // 2)
+        ramp.ramp(Gst.SECOND // 2, 0, Gst.SECOND)
+        self.assertAlmostEqual(midway, .35)
+        self.assertAlmostEqual(ramp.value(Gst.SECOND // 2), midway)
+        self.assertEqual(ramp.value(2 * Gst.SECOND), 0)
+        self.assertEqual(ramp.source.get_count(), 3)
+        element.sync_values(Gst.SECOND // 4)
+        self.assertAlmostEqual(element.get_property('volume'), .175)
+        ramp.ramp(Gst.SECOND, 0, Gst.SECOND // 10)
+        self.assertEqual(ramp.end, Gst.SECOND + Gst.SECOND // 10)
 
-    def test_switch_and_stop_remain_bounded_and_reach_silence(self):
-        mixer = Mixer(seed=19)
-        parts = [mixer.render(2 * RATE, 0, 100, True)]
-        for preset in (2, 1, 2, 0):
-            parts.append(mixer.render(RATE, preset, 100, True))
-        parts.append(mixer.render(2 * RATE, 0, 100, False))
-        audio = np.concatenate(parts)
-        self.assertTrue(np.isfinite(audio).all())
-        self.assertLess(float(np.max(np.abs(audio))), 0.5)
-        self.assertTrue(mixer.silent)
-        self.assertFalse(np.any(parts[-1][-RATE // 2:]))
-        for texture in mixer.textures.values():
-            self.assertLessEqual(len(texture.buffer), RATE)
-            self.assertEqual(len(texture.tail), RATE)
+    def test_rain_timeline_stays_bounded(self):
+        control = MagicMock()
+        rain = RainEnvelope(control, seed=18)
+        for i in range(500):
+            rain.extend(i * 20_000_000)
+            self.assertLess(len(rain.points), 650)
+            self.assertLess(len(rain.drops), 40)
+        self.assertTrue(control.unset.called)
+        rain.extend(3600 * 1_000_000_000)
+        self.assertLess(len(rain.points), 650)
+        for call in control.set.call_args_list:
+            self.assertTrue(math.isfinite(call.args[1]))
+            self.assertGreaterEqual(call.args[1], 0)
+
+    def test_native_ramp_preserves_buffered_history(self):
+        import gi
+        gi.require_version('Gst', '1.0')
+        gi.require_version('GstController', '1.0')
+        from gi.repository import Gst, GstController
+        Gst.init(None)
+        pipeline = Gst.parse_launch(
+            'audiotestsrc wave=square freq=0 volume=1 num-buffers=70 samplesperbuffer=480 '
+            '! audio/x-raw,format=F32LE,channels=1,rate=48000 '
+            '! volume name=gain volume=0 ! fakesink name=sink sync=false signal-handoffs=true')
+        ramp = Envelope(pipeline.get_by_name('gain'), GstController)
+        ramp.ramp(0, 1, 1500 * Gst.MSECOND)
+        ramp.ramp(600 * Gst.MSECOND, .5, 50 * Gst.MSECOND)
+        gains = []
+
+        def capture(_sink, buffer, _pad):
+            sample = array('f', buffer.extract_dup(0, 4))
+            if sys.byteorder != 'little':
+                sample.byteswap()
+            gains.append(sample[0])
+
+        pipeline.get_by_name('sink').connect('handoff', capture)
+        try:
+            pipeline.set_state(Gst.State.PLAYING)
+            message = pipeline.get_bus().timed_pop_filtered(
+                3 * Gst.SECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
+            self.assertIsNotNone(message)
+            self.assertEqual(message.type, Gst.MessageType.EOS)
+            self.assertEqual(len(gains), 70)
+            self.assertAlmostEqual(gains[30], .2, places=5)
+            self.assertLess(max(abs(b-a) for a, b in zip(gains, gains[1:])), .021)
+        finally:
+            pipeline.set_state(Gst.State.NULL)
+
+    def test_native_presets_are_finite_and_tone_level_is_preserved(self):
+        # Real native graph into appsink: no audio device and no extra libraries.
+        import gi
+        gi.require_version('Gst', '1.0')
+        gi.require_version('GstController', '1.0')
+        from gi.repository import Gst, GstController
+        Gst.init(None)
+        for preset in range(3):
+            sink = Gst.ElementFactory.make('appsink')
+            sink.set_property('sync', True)
+            sink.set_property('max-buffers', 8)
+            graph = SoundGraph(Gst, GstController, sink)
+            samples = array('f')
+            graph.update(preset, 50, True)
+            graph.pipeline.set_state(Gst.State.PLAYING)
+            try:
+                deadline = time.monotonic() + 8
+                while len(samples) < 3 * RATE * 2 and time.monotonic() < deadline:
+                    graph.update(preset, 50, True)
+                    sample = sink.emit('try-pull-sample', Gst.SECOND // 10)
+                    if sample:
+                        buf = sample.get_buffer()
+                        block = array('f')
+                        block.frombytes(buf.extract_dup(0, buf.get_size()))
+                        if sys.byteorder != 'little':
+                            block.byteswap()
+                        samples.extend(block)
+                    message = graph.pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR)
+                    self.assertIsNone(message, message.parse_error() if message else None)
+                self.assertGreaterEqual(len(samples), 3 * RATE * 2)
+            finally:
+                graph.close()
+            self.assertTrue(all(math.isfinite(x) for x in samples))
+            self.assertLess(max(map(abs, samples)), .5)
+            self.assertGreater(sum(x*x for x in samples), .001)
+            if preset == 0:
+                expected = .7 * 10**(7/20) * GAINS[0] * .5
+                for channel, frequency in enumerate((215, 225)):
+                    tail = samples[2 * RATE * 2 + channel:3 * RATE * 2:2]
+                    real = sum(x * math.cos(math.tau * frequency * i / RATE) for i, x in enumerate(tail))
+                    imag = sum(x * math.sin(math.tau * frequency * i / RATE) for i, x in enumerate(tail))
+                    self.assertAlmostEqual(2 * math.hypot(real, imag) / len(tail), expected, delta=.002)
 
 
 class PlaybackTests(unittest.TestCase):
@@ -73,48 +168,35 @@ class PlaybackTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertTrue(condition())
 
-    def test_stalled_output_stops_and_closes_without_filling_memory(self):
+    def test_stalled_clock_stops_and_closes(self):
         import gi
-        gi.require_version("Gst", "1.0")
+        gi.require_version('Gst', '1.0')
         from gi.repository import Gst
-
         Gst.init(None)
         started = threading.Event()
-        pipeline, source, mixer = MagicMock(), MagicMock(), MagicMock()
-        source.get_property.return_value = 65536
-        pipeline.get_bus.return_value.pop_filtered.return_value = None
-        mixer.silent = False
-        mixer.render.side_effect = AssertionError("Full queue must not render")
-        states = []
-
-        def set_state(value):
-            states.append(value)
-            if value == Gst.State.PLAYING:
-                started.set()
+        graph = MagicMock()
+        graph.pipeline.get_bus.return_value.pop_filtered.return_value = None
+        graph.pipeline.get_state.return_value = (None, Gst.State.PLAYING, None)
+        graph.update.return_value = False
+        def start(_state):
+            started.set()
             return Gst.StateChangeReturn.SUCCESS
-
-        pipeline.set_state.side_effect = set_state
-        with (
-            patch.object(Gst.Pipeline, "new", return_value=pipeline),
-            patch.object(Gst.ElementFactory, "make",
-                         side_effect=lambda name, *args: source if name == "appsrc" else MagicMock()),
-            patch("codr.synthesis.Mixer", return_value=mixer),
-        ):
-            player = AudioPlayer(lambda: None, sink="fakesink")
+        graph.pipeline.set_state.side_effect = start
+        with patch('codr.synthesis.SoundGraph', return_value=graph):
+            player = AudioPlayer(lambda: None, sink='fakesink')
             try:
                 player.configure(enabled=True)
                 self.assertTrue(started.wait(3))
                 player.configure(enabled=False)
-                self.wait_for(lambda: player.status == "Off", timeout=3)
-                self.assertEqual(states, [Gst.State.PLAYING, Gst.State.NULL])
+                self.wait_for(lambda: player.status == 'Off', timeout=3)
+                self.assertEqual(graph.close.call_count, 1)
                 started.clear()
                 player.configure(enabled=True)
                 self.assertTrue(started.wait(3))
                 player.close()
                 self.assertFalse(player._thread.is_alive())
-                self.assertEqual(states, [Gst.State.PLAYING, Gst.State.NULL] * 2)
+                self.assertEqual(graph.close.call_count, 2)
                 self.assertIsNone(player.error)
-                mixer.render.assert_not_called()
             finally:
                 player.close()
 

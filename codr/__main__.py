@@ -23,15 +23,18 @@ def main():
     if args.check:
         import ctypes.util
         import importlib.util
-        report = {name: bool(importlib.util.find_spec(name)) for name in ("gi", "cairo", "numpy", "scipy")}
+        report = {name: bool(importlib.util.find_spec(name)) for name in ("gi", "cairo")}
         report.update({name: ctypes.util.find_library(name) for name in ("X11", "Xi")})
         try:
             import gi
             gi.require_version("Gst", "1.0")
+            gi.require_version("GstController", "1.0")
             from gi.repository import Gst
             Gst.init(None)
             report["audio"] = {name: bool(Gst.ElementFactory.find(name))
-                               for name in ("appsrc", "audioconvert", "audioresample", "autoaudiosink", "pulsesink")}
+                               for name in ("audiotestsrc", "audiofirfilter", "audiopanorama", "audiomixer",
+                                            "volume", "audioconvert", "audioresample", "autoaudiosink")}
+            report["audio"]["fft"] = ctypes.util.find_library("gstfft-1.0")
         except (ImportError, ValueError):
             report["audio"] = False
         report["DISPLAY"] = os.environ.get("DISPLAY")

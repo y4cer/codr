@@ -68,77 +68,55 @@ class AudioPlayer:
         try:
             import gi
             gi.require_version("Gst", "1.0")
-            from gi.repository import Gst
-            from .synthesis import Mixer, RATE
+            gi.require_version("GstController", "1.0")
+            from gi.repository import Gst, GstController
+            from .synthesis import SoundGraph
         except (ImportError, ValueError) as exc:
-            raise RuntimeError("install NumPy, SciPy and GStreamer audio dependencies") from exc
+            raise RuntimeError("install GStreamer audio dependencies") from exc
         Gst.init(None)
-        pipeline = Gst.Pipeline.new("codr-sound")
-        source = Gst.ElementFactory.make("appsrc", "source")
-        convert = Gst.ElementFactory.make("audioconvert")
-        resample = Gst.ElementFactory.make("audioresample")
         sink = Gst.ElementFactory.make(self.sink)
-        if any(element is None for element in (source, convert, resample, sink)):
-            raise RuntimeError("missing GStreamer audio plug-ins")
+        if sink is None:
+            raise RuntimeError("missing GStreamer audio output plug-in")
         if sink.find_property("sync"):
             sink.set_property("sync", True)
-        source.set_property("caps", Gst.Caps.from_string(
-            'audio/x-raw,format=F32LE,layout=interleaved,rate=48000,channels=2,channel-mask=(bitmask)0x3'))
-        source.set_property("format", Gst.Format.TIME)
-        source.set_property("is-live", True)
-        source.set_property("max-bytes", 96000)
-        for element in (source, convert, resample, sink):
-            pipeline.add(element)
-        if not (source.link(convert) and convert.link(resample) and resample.link(sink)):
-            raise RuntimeError("cannot connect audio output")
-        bus = pipeline.get_bus()
+        graph = SoundGraph(Gst, GstController, sink)
+        bus = graph.pipeline.get_bus()
         try:
-            mixer = Mixer(self.preset)
-            frame = 0
-            close_deadline = None
-            stop_deadline = None
-            if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            if graph.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
                 raise RuntimeError("cannot start audio output")
+            stop_deadline = None
+            close_deadline = None
             while True:
                 with self._condition:
                     enabled, preset, volume, closing = self.enabled, self.preset, self.volume, self._closing
+                now = time.monotonic()
                 if closing:
-                    close_deadline = close_deadline or time.monotonic() + 0.6
-                    if time.monotonic() >= close_deadline:
-                        break
-                if not enabled:
-                    stop_deadline = stop_deadline or time.monotonic() + 2.2
-                    if time.monotonic() >= stop_deadline:
-                        break
-                else:
-                    stop_deadline = None
-                message = bus.pop_filtered(Gst.MessageType.ERROR)
-                if message:
-                    raise RuntimeError(message.parse_error()[0].message)
-                if not enabled and mixer.silent:
-                    source.emit("end-of-stream")
-                    bus.timed_pop_filtered(Gst.SECOND // 2, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+                    close_deadline = close_deadline or now + 0.6
+                stop_deadline = None if enabled else (stop_deadline or now + 2.2)
+                if (close_deadline and now >= close_deadline) or (stop_deadline and now >= stop_deadline):
                     break
-                # Bound the queue even if the device stops consuming buffers.
-                if source.get_property("current-level-bytes") >= 57600:
+                message = bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.LATENCY)
+                if message:
+                    if message.type == Gst.MessageType.ERROR:
+                        raise RuntimeError(message.parse_error()[0].message)
+                    graph.pipeline.recalculate_latency()
+                silent = graph.update(preset, volume, enabled, closing)
+                if (not enabled or closing) and silent:
+                    # Let the final quiet samples pass through the output queue.
                     with self._condition:
-                        self._condition.wait(timeout=0.01)
-                    continue
-                samples = mixer.render(2048, preset, volume, enabled, closing)
-                raw = samples.tobytes()
-                buffer = Gst.Buffer.new_allocate(None, len(raw), None)
-                buffer.fill(0, raw)
-                buffer.pts = frame * Gst.SECOND // RATE
-                buffer.duration = len(samples) * Gst.SECOND // RATE
-                frame += len(samples)
-                if source.emit("push-buffer", buffer) != Gst.FlowReturn.OK:
-                    raise RuntimeError("audio output stopped accepting samples")
-                status = "Playing" if enabled else "Stopping…"
+                        self._condition.wait(timeout=graph.drain_seconds())
+                        if self.enabled and not self._closing:
+                            continue
+                    break
+                state = graph.pipeline.get_state(0)[1]
+                status = ("Playing" if state == Gst.State.PLAYING else "Starting…") if enabled else "Stopping…"
                 if self.status != status:
                     self.status = status
                     self._notify()
+                with self._condition:
+                    self._condition.wait(timeout=0.02)
         finally:
-            pipeline.set_state(Gst.State.NULL)
+            graph.close()
             self.status = "Off"
             self._notify()
 

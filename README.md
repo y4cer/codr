@@ -10,9 +10,19 @@
 Ubuntu/Debian:
 
 ```sh
-sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 libx11-6 libxi6 \
-  python3-numpy python3-scipy gir1.2-gstreamer-1.0 \
-  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio
+sudo apt install git python3-gi-cairo gir1.2-gtk-3.0 \
+  gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good
+```
+
+Arch Linux (в сессии X11):
+
+```sh
+sudo pacman -Syu --needed git python-gobject python-cairo gtk3 gst-plugins-good
+```
+
+Затем для обоих вариантов:
+
+```sh
 git clone https://github.com/y4cer/codr.git
 cd codr
 python3 desktop/install.py

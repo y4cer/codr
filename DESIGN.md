@@ -76,3 +76,24 @@ rules (`primary-action`, `progressive-disclosure`, `modal-escape`) instead.
 - PCM is generated outside GTK. Switching fades between fresh procedural textures;
   volume changes are smoothed. The approved sine frequencies and calibrated gain
   are preserved. No recordings or downloaded sounds ship with the application.
+
+## Native audio · 0.7
+
+NumPy and SciPy are no longer needed, including for tests and previews. Native
+GStreamer sources, FIR filters, mixers and volume controls replace per-sample
+Python work. The small FIR design step uses libgstfft, already shipped with the
+base libraries; no replacement package, compiler or media asset is required.
+
+Noise spectra, stereo correlation and calibrated sine levels are preserved.
+Rain uses a statistical variance envelope for rounded Gaussian splashes, not the
+same random waveform. Control timelines retain one second of history because FIR
+buffers arrive behind the playback clock; switching preserves those pending fades.
+
+The runtime packages remain GTK3/PyGObject/Cairo, X11/Xi and GStreamer Base/Good.
+Gio handles notifications; desktop cache utilities are optional. Arch's
+[base-libs file list](https://archlinux.org/packages/extra/x86_64/gst-plugins-base-libs/files/)
+and [Good file list](https://archlinux.org/packages/extra/x86_64/gst-plugins-good/files/)
+cover synthesis and output; `gst-plugins-base` and `python-gst` are not needed.
+Debian's [Pulse package](https://packages.debian.org/bookworm/gstreamer1.0-pulseaudio)
+is transitional, so the install command omits it. The shorter commands rely on
+normal package-manager dependencies; they do not remove required shared libraries.

@@ -1,40 +1,65 @@
 #!/usr/bin/env python3
-"""Render three offline listening sketches; no recordings or runtime integration.
+"""Record the three native procedural presets silently into local listening previews.
 
-Run with system Python, NumPy, SciPy and GStreamer (including rganalysis).
-The FFT noise generator is for offline previews, not a streaming implementation.
+Uses the same GStreamer graph as the GUI; no scientific Python packages or assets.
 """
 
+from array import array
 import argparse
 import hashlib
 import json
+import math
+import time
 from pathlib import Path
 import wave
 
 import gi
-import numpy as np
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from codr.synthesis import RATE, unit_rms, soft_tone, dark_noise, window_rain
+from codr.synthesis import RATE, SoundGraph
 
 gi.require_version("Gst", "1.0")
-from gi.repository import Gst
+gi.require_version("GstController", "1.0")
+from gi.repository import Gst, GstController
 
 PRESETS = (
-    ("01-soft-tone", "Мягкий тон · версия 4", "Синусы 215/225 Гц ещё на 3 дБ громче версии 3, громкость фона сохранена. Слушай в наушниках."),
+    ("01-soft-tone", "Мягкий тон", "Синусы 215/225 Гц с одобренным усилением и мягким фоном. Слушай в наушниках."),
     ("02-dark-noise", "Тёмный шум", "Низкий ровный фон без тонов и отдельных событий."),
-    ("03-window-rain", "Дождь за окном · версия 3", "Ровный дождь с мягкими шумовыми всплесками. Тональные призвуки убраны."),
+    ("03-window-rain", "Дождь за окном", "Ровный дождь с мягкими шумовыми всплесками. Тональные призвуки убраны."),
 )
 
 
-def fade(audio):
-    envelope = np.ones(len(audio))
-    attack, release = 3 * RATE, 3 * RATE
-    envelope[:attack] = np.sin(np.linspace(0, np.pi / 2, attack)) ** 2
-    envelope[-release:] = np.sin(np.linspace(np.pi / 2, 0, release)) ** 2
-    envelope[-1] = 0
-    return audio * envelope[:, None]
+def record(preset, seconds):
+    sink = Gst.ElementFactory.make("appsink")
+    sink.set_property("sync", True)
+    sink.set_property("max-buffers", 8)
+    graph = SoundGraph(Gst, GstController, sink)
+    audio = array('f')
+    graph.update(preset, 100, True)
+    graph.pipeline.set_state(Gst.State.PLAYING)
+    try:
+        deadline = time.monotonic() + seconds + 10
+        while len(audio) < seconds * RATE * 2:
+            if time.monotonic() > deadline:
+                raise RuntimeError("recording timed out")
+            graph.update(preset, 100, len(audio) < (seconds - 1.5) * RATE * 2)
+            message = graph.pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.LATENCY)
+            if message:
+                if message.type == Gst.MessageType.ERROR:
+                    raise RuntimeError(str(message.parse_error()))
+                graph.pipeline.recalculate_latency()
+            sample = sink.emit("try-pull-sample", Gst.SECOND // 10)
+            if sample:
+                buffer = sample.get_buffer()
+                values = array('f')
+                values.frombytes(buffer.extract_dup(0, buffer.get_size()))
+                if sys.byteorder != 'little':
+                    values.byteswap()
+                audio.extend(values)
+        return audio[:int(seconds * RATE * 2)]
+    finally:
+        graph.close()
 
 
 def replay_gain(audio):
@@ -50,11 +75,14 @@ def replay_gain(audio):
     gain = None
     pipeline.set_state(Gst.State.PLAYING)
     try:
-        for start in range(0, len(audio), 4096):
-            raw = audio[start:start + 4096].astype("<f4").tobytes()
+        for start in range(0, len(audio), 8192):
+            raw = audio[start:start + 8192]
+            if sys.byteorder != 'little':
+                raw.byteswap()
+            raw = raw.tobytes()
             buffer = Gst.Buffer.new_allocate(None, len(raw), None)
             buffer.fill(0, raw)
-            buffer.pts = start * Gst.SECOND // RATE
+            buffer.pts = (start // 2) * Gst.SECOND // RATE
             buffer.duration = (len(raw) // 8) * Gst.SECOND // RATE
             if source.emit("push-buffer", buffer) != Gst.FlowReturn.OK:
                 raise RuntimeError("GStreamer rejected an analysis buffer")
@@ -79,7 +107,7 @@ def replay_gain(audio):
         pipeline.set_state(Gst.State.NULL)
 
 
-def write_preview_page(directory):
+def write_preview_page(directory, seconds=30):
     versions = {
         name: hashlib.sha256((directory / f"{name}.wav").read_bytes()).hexdigest()[:12]
         for name, _, _ in PRESETS
@@ -97,7 +125,7 @@ h1{font-size:30px}h2{font-size:21px;margin:0}p{color:#b4bdc7}
 article{background:#242b35;border:1px solid #394451;border-radius:16px;padding:24px;margin:20px 0}
 audio{width:100%;margin-top:8px}small{color:#b4bdc7}
 </style><h1>Три звука для codr</h1>
-<p>По 30 секунд. Сравни на одной громкости: какой фон приятнее и что хочется изменить?</p>
+<p>По SECONDS секунд. Сравни на одной громкости: какой фон приятнее и что хочется изменить?</p>
 """ + cards + """
 <small>Тон, шум и капли сгенерированы программно. Ничего не запускается автоматически.</small>
 <script>
@@ -110,51 +138,45 @@ players.forEach(player => {
 });
 </script></html>
 """
-    (directory / "index.html").write_text(page, encoding="utf-8")
+    (directory / "index.html").write_text(page.replace("SECONDS", str(seconds)), encoding="utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path(__file__).parent / "audio-preview")
-    parser.add_argument("--seed", type=int, default=443)
+    parser.add_argument("--seconds", type=int, default=30)
     args = parser.parse_args()
     Gst.init(None)
     if Gst.ElementFactory.find("rganalysis") is None:
         parser.error("GStreamer rganalysis is required (gst-plugins-good)")
     args.output.mkdir(parents=True, exist_ok=True)
-    sounds = []
-    for seed, synth in zip(np.random.SeedSequence(args.seed).spawn(3), (soft_tone, dark_noise, window_rain)):
-        audio = fade(synth(np.random.default_rng(seed), 30 * RATE))
-        reference = audio
-        if synth is soft_tone:
-            # Calibrate against v2 so normalization does not undo the tone boost.
-            reference = fade(soft_tone(np.random.default_rng(seed), 30 * RATE, tone_gain_db=0))
-        scale = 0.05 / max(float(np.sqrt(np.mean(reference**2))), 1e-12)
-        gain = 10 ** ((replay_gain(reference * scale) - 12) / 20)
-        audio *= scale * gain
-        sounds.append(audio)
-    # One shared attenuation preserves matching if any sound needs peak headroom.
-    peak = max(float(np.max(np.abs(audio))) for audio in sounds)
-    attenuation = min(1.0, 10 ** (-6 / 20) / peak)
+    if args.seconds < 4:
+        parser.error("--seconds must be at least 4")
     measurements = {}
-    for (name, _, _), audio in zip(PRESETS, sounds):
-        audio *= attenuation
-        if not np.isfinite(audio).all():
+    for preset, (name, _, _) in enumerate(PRESETS):
+        audio = record(preset, args.seconds)
+        if not all(math.isfinite(x) for x in audio):
             raise RuntimeError("Non-finite samples")
-        pcm = np.rint(audio * 32767).astype("<i2")
+        peak = max(map(abs, audio))
+        if peak >= 1:
+            raise RuntimeError("Clipped preview")
+        pcm = array('h', (round(x * 32767) for x in audio))
+        if sys.byteorder != 'little':
+            pcm.byteswap()
         with wave.open(str(args.output / f"{name}.wav"), "wb") as output:
             output.setnchannels(2)
             output.setsampwidth(2)
             output.setframerate(RATE)
             output.writeframes(pcm.tobytes())
         measurements[name] = {
-            "seconds": len(audio) / RATE,
-            "peak_dbfs": round(float(20 * np.log10(np.max(np.abs(audio)))), 3),
-            "rms_dbfs": round(float(10 * np.log10(np.mean(audio**2))), 3),
-            "replay_gain_db": round(replay_gain(pcm.astype(float) / 32768), 3),
+            "seconds": len(audio) / (2 * RATE),
+            "peak_dbfs": round(20 * math.log10(peak), 3),
+            "rms_dbfs": round(10 * math.log10(sum(x*x for x in audio) / len(audio)), 3),
+            "replay_gain_db": round(replay_gain(audio), 3),
         }
+        print(name, measurements[name], flush=True)
     (args.output / "measurements.json").write_text(json.dumps(measurements, indent=2) + "\n")
-    write_preview_page(args.output)
+    write_preview_page(args.output, args.seconds)
     print(json.dumps(measurements, indent=2))
     print(args.output / "index.html")
 
