@@ -137,7 +137,8 @@ class PomodoroSettings:
         outer.pack_start(grid, False, False, 0)
         for key, label in (("auto_break", "Start breaks automatically"),
                            ("auto_focus", "Start focus sessions automatically"),
-                           ("notifications", "Desktop notifications")):
+                           ("notifications", "Desktop notifications"),
+                           ("bell", "Bell when an interval ends")):
             check = Gtk.CheckButton(label=label)
             check.set_active(getattr(s, key))
             self.inputs[key] = check

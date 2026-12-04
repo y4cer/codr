@@ -11,6 +11,7 @@ from gi.repository import Gdk, GLib, Gtk
 from .art import Renderer, ui_scale, window_size
 from .dialogs import GoalCatalog, PomodoroSettings, SoundSettings
 from .audio import AudioPlayer, PRESET_NAMES
+from .bell import TimerBell
 from .notifications import send_notification
 from .design import dialog_css
 
@@ -32,6 +33,7 @@ class Companion:
         self.goals = GoalCatalog(self.window, game, self.changed)
         self.settings = PomodoroSettings(self.window, game.pomodoro, self.configure_pomodoro)
         self.audio = AudioPlayer(self.audio_changed, game.state.audio_preset, game.state.audio_volume)
+        self.bell = TimerBell()
         self.sound_settings = SoundSettings(self.window, self.audio, self.configure_audio, self.persist)
         self.style_provider = Gtk.CssProvider()
         self.style_provider.load_from_data(dialog_css(game.state.theme))
@@ -242,9 +244,12 @@ class Companion:
         if not timer.running:
             message += " Press Start when ready."
         self.game.notice = message
-        if self.demo or not s.notifications:
+        if self.demo:
             return
-        send_notification(message)
+        if s.bell:
+            self.bell.ring()
+        if s.notifications:
+            send_notification(message)
 
     def click(self, _area, event):
         if event.button == 3:
@@ -319,6 +324,7 @@ class Companion:
         self.goals.close()
         self.settings.close()
         self.sound_settings.close()
+        self.bell.close()
         self.audio.close()
         if self.source:
             self.source.close()

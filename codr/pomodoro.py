@@ -15,6 +15,7 @@ class PomodoroState:
     auto_focus: bool = False
     auto_break: bool = True
     notifications: bool = True
+    bell: bool = True
     phase: str = "focus"
     duration: int = 1500
     remaining: float = 1500.0
@@ -138,7 +139,7 @@ class Pomodoro:
 
     def configure(self, **settings):
         allowed = {"focus_minutes", "short_minutes", "long_minutes", "interval",
-                   "auto_focus", "auto_break", "notifications"}
+                   "auto_focus", "auto_break", "notifications", "bell"}
         if not settings.keys() <= allowed:
             raise ValueError("unknown Pomodoro setting")
         # Validate before modifying anything. Current duration/remaining are kept.

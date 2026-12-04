@@ -32,7 +32,7 @@ def main():
             from gi.repository import Gst
             Gst.init(None)
             report["audio"] = {name: bool(Gst.ElementFactory.find(name))
-                               for name in ("audiotestsrc", "audiofirfilter", "audiopanorama", "audiomixer",
+                               for name in ("appsrc", "audiotestsrc", "audiofirfilter", "audiopanorama", "audiomixer",
                                             "volume", "audioconvert", "audioresample", "autoaudiosink")}
             report["audio"]["fft"] = ctypes.util.find_library("gstfft-1.0")
         except (ImportError, ValueError):

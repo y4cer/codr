@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
     path = Path(folder) / 'state.json'
     game = Game(clock=lambda: now[0])
     app = Companion(game, None, path)
+    app.bell.sink = 'fakesink'
     t = game.pomodoro
 
     def click(name):
@@ -83,6 +84,7 @@ with tempfile.TemporaryDirectory() as folder:
         app.settings.inputs['short_minutes'].set_value(1)
         app.settings.inputs['long_minutes'].set_value(2)
         app.settings.inputs['interval'].set_value(2)
+        check(app.settings.inputs['bell'].get_active(), True)
         app.settings.apply()
         check(t.state.remaining, 60)
         app.settings.window.destroy()
@@ -108,6 +110,7 @@ with tempfile.TemporaryDirectory() as folder:
         lambda: click('pomo_settings'),
         lambda: check('Today: 2 sessions' in app.settings.stats.get_text(), True),
         lambda: app.settings.inputs['notifications'].set_active(False),
+        lambda: app.settings.inputs['bell'].set_active(False),
         lambda: app.settings.apply(), lambda: app.settings.window.destroy(), set_focus,
         lambda: advance(48), lambda: check(len(notifications), 3), check_focus,
         lambda: check(game.state.progress, 0), lambda: click('quit')]
@@ -134,6 +137,8 @@ with tempfile.TemporaryDirectory() as folder:
     restored = Game(State.load(path))
     check(restored.pomodoro.running, False)
     check(restored.pomodoro.state.completed, 3)
+    check(restored.pomodoro.state.bell, False)
+    assert app.bell._thread is not None and not app.bell._thread.is_alive()
 bus.unregister_object(registration)
 x.XDestroyWindow(connection, editor)
 x.XCloseDisplay(connection)
