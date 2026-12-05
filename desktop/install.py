@@ -29,6 +29,13 @@ def main():
     launcher = root / "run.sh"
     if not os.access(launcher, os.X_OK):
         raise SystemExit(f"Launcher is not executable: {launcher}")
+    command = Path.home() / ".local/bin/codr"
+    command.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        command.symlink_to(launcher)
+    except FileExistsError:
+        if not command.is_symlink() or command.readlink() != launcher:
+            raise SystemExit(f"Command path already in use: {command}") from None
     applications = args.data_home.expanduser().resolve() / "applications"
     icons = applications.parent / "icons/hicolor/scalable/apps"
     applications.mkdir(parents=True, exist_ok=True)
@@ -50,6 +57,7 @@ def main():
     updater = shutil.which("update-desktop-database")
     if updater:
         subprocess.run([updater, str(applications)], check=True)
+    print(f"Command: {command}")
     print(f"Installed: {entry}")
     print(f"Icon: {icons / 'little-coder.svg'}")
     print("Find Little Coder in the application menu and add it to Favorites.")

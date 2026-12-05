@@ -1,4 +1,5 @@
 #!/bin/sh
 set -eu
-cd -- "$(dirname -- "$0")"
+launcher=$(readlink -f -- "$0")
+cd -- "$(dirname -- "$launcher")"
 exec /usr/bin/python3 -m codr "$@"
