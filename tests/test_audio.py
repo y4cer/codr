@@ -72,13 +72,19 @@ class SynthesisTests(unittest.TestCase):
     def test_rain_timeline_stays_bounded(self):
         control = MagicMock()
         rain = RainEnvelope(control, seed=18)
-        for i in range(500):
-            rain.extend(i * 20_000_000)
-            self.assertLess(len(rain.points), 650)
+        # The filter delivers large buffers with boundaries between 2 ms points.
+        duration = 256_020_833
+        for i in range(40):
+            start = i * duration
+            rain.extend(start, start + duration)
+            self.assertLessEqual(rain.points[0], start)
+            self.assertGreaterEqual(rain.points[-1], start + duration)
+            self.assertLess(len(rain.points), 132)
             self.assertLess(len(rain.drops), 40)
         self.assertTrue(control.unset.called)
-        rain.extend(3600 * 1_000_000_000)
-        self.assertLess(len(rain.points), 650)
+        start = 3600 * 1_000_000_000
+        rain.extend(start, start + duration)
+        self.assertLess(len(rain.points), 132)
         for call in control.set.call_args_list:
             self.assertTrue(math.isfinite(call.args[1]))
             self.assertGreaterEqual(call.args[1], 0)
@@ -131,8 +137,11 @@ class SynthesisTests(unittest.TestCase):
             graph = SoundGraph(Gst, GstController, sink)
             samples = array('f')
             graph.update(preset, 50, True)
-            graph.pipeline.set_state(Gst.State.PLAYING)
             try:
+                # The sink must have samples before PLAYING to supply its clock.
+                graph.pipeline.set_state(Gst.State.PAUSED)
+                self.assertIsNotNone(sink.emit('try-pull-preroll', 2 * Gst.SECOND))
+                graph.pipeline.set_state(Gst.State.PLAYING)
                 deadline = time.monotonic() + 8
                 while len(samples) < 3 * RATE * 2 and time.monotonic() < deadline:
                     graph.update(preset, 50, True)
@@ -147,11 +156,21 @@ class SynthesisTests(unittest.TestCase):
                     message = graph.pipeline.get_bus().pop_filtered(Gst.MessageType.ERROR)
                     self.assertIsNone(message, message.parse_error() if message else None)
                 self.assertGreaterEqual(len(samples), 3 * RATE * 2)
+                if preset == 0:
+                    # The outgoing preset already has samples buffered for the mix.
+                    fade = graph.pipeline.get_by_name('fade0')
+                    valid, rendered = fade.query_position(Gst.Format.TIME)
+                    self.assertTrue(valid)
+                    graph.update(1, 75, True)
+                    self.assertGreaterEqual(graph.fades[0].start, rendered)
+                    self.assertEqual(graph.fades[0].start, graph.fades[1].start)
+                    self.assertEqual(graph.master.start, graph.fades[0].start)
             finally:
                 graph.close()
             self.assertTrue(all(math.isfinite(x) for x in samples))
             self.assertLess(max(map(abs, samples)), .5)
-            self.assertGreater(sum(x*x for x in samples), .001)
+            for i in range(2 * RATE * 2, 3 * RATE * 2, 480):
+                self.assertGreater(max(map(abs, samples[i:i+480])), 1e-5)
             if preset == 0:
                 expected = .7 * 10**(7/20) * GAINS[0] * .5
                 for channel, frequency in enumerate((215, 225)):

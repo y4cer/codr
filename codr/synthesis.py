@@ -103,8 +103,7 @@ class Envelope:
         self.initial = self.value(now)
         self.start, self.end, self.target = now, now + duration, target
         self.source.set(now, self.initial)
-        # FIR buffers can be several hundred milliseconds behind the clock.
-        # Preserve their history, plus the point preceding the history window.
+        # Keep the interpolation point preceding the history window.
         old = [t for t in self.points if t < now - 1_000_000_000]
         keep_before = max(old) if old else None
         retained = []
@@ -128,18 +127,17 @@ class RainEnvelope:
         self.frame = 0
         self.points = []
 
-    def extend(self, now):
-        # 2 ms points preserve the 6–12 ms rounded attacks. Keep only a short
-        # lookahead/history, never a growing playlist of control points.
+    def extend(self, start, end):
+        # Keep the preceding point for interpolation at the buffer boundary.
         for timestamp in self.points:
-            if timestamp < now - 1_000_000_000:
+            if timestamp < start - 2_000_000:
                 self.control.unset(timestamp)
-        self.points = [t for t in self.points if t >= now - 1_000_000_000]
-        if self.frame * 2_000_000 < now - 250_000_000:
-            self.frame = max(0, now // 2_000_000)
+        self.points = [t for t in self.points if t >= start - 2_000_000]
+        if self.frame * 2_000_000 < start:
+            self.frame = start // 2_000_000
             self.drops.clear()
             self.next_drop = self.frame * .002 + self.rng.expovariate(45)
-        while self.frame * 2_000_000 < now + 250_000_000:
+        while self.frame * 2_000_000 < end + 2_000_000:
             t = self.frame * 0.002
             while self.next_drop <= t:
                 self.drops.append((self.next_drop, self.rng.uniform(.006, .012),
@@ -147,8 +145,8 @@ class RainEnvelope:
                 self.next_drop += self.rng.expovariate(45)
             self.drops = [drop for drop in self.drops if t - drop[0] < drop[2] * 8]
             energy = 0.0
-            for start, attack, decay, amplitude in self.drops:
-                age = t - start
+            for onset, attack, decay, amplitude in self.drops:
+                age = t - onset
                 envelope = math.sin(min(age / attack, 1) * math.pi / 2) ** 2
                 envelope *= math.exp(-age / decay) * amplitude
                 energy += envelope * envelope
@@ -164,15 +162,22 @@ class SoundGraph:
 
     def __init__(self, Gst, GstController, sink):
         self.Gst = Gst
+        # Mix each preset into 10 ms blocks before applying its fade. FIR output
+        # buffers can be much larger, and the generators render ahead of playback.
+        presets = ' '.join(
+            f'audiomixer name=preset{i} ! {STEREO} ! volume name=fade{i} volume=0 ! mix.'
+            for i in range(len(GAINS)))
         self.pipeline = Gst.parse_launch(
-            f'audiomixer name=mix latency=100000000 ! {STEREO} '
-            '! volume name=master volume=0 ! audioconvert ! audioresample ! identity name=output')
+            f'audiomixer name=mix ! {STEREO} '
+            f'! volume name=master volume=0 ! audioconvert ! audioresample ! identity name=output {presets}')
         self.pipeline.add(sink)
         if not self.pipeline.get_by_name('output').link(sink):
             raise RuntimeError('cannot connect audio output')
         self.master = Envelope(self.pipeline.get_by_name('master'), GstController)
-        self.controls = []
-        self.rain = None
+        self.preset_mixers = [self.pipeline.get_by_name(f'preset{i}') for i in range(len(GAINS))]
+        self.block_duration = self.preset_mixers[0].get_property('output-buffer-duration')
+        self.fades = [Envelope(self.pipeline.get_by_name(f'fade{i}'), GstController)
+                      for i in range(len(GAINS))]
         self.last = None
         try:
             self._tone(215, -1, GstController)
@@ -189,22 +194,29 @@ class SoundGraph:
 
     def _branch(self, description, preset, gain, GstController, kernel=None, drops=False):
         Gst = self.Gst
-        branch = Gst.parse_bin_from_description(description + ' ! volume name=gain volume=0 ! queue', True)
+        branch = Gst.parse_bin_from_description(description + ' ! queue', True)
         if kernel is not None:
             filter_element = branch.get_by_name('filter')
             filter_element.set_property('kernel', list(kernel))
             filter_element.set_property('latency', len(kernel) // 2)
         self.pipeline.add(branch)
-        if not branch.link(self.pipeline.get_by_name('mix')):
+        if not branch.link(self.preset_mixers[preset]):
             raise RuntimeError('cannot connect sound generator')
-        self.controls.append((preset, gain, Envelope(branch.get_by_name('gain'), GstController)))
+        branch.get_static_pad('src').get_peer().set_property('volume', gain)
         if drops:
-            envelope = Envelope(branch.get_by_name('drops'), GstController)
-            self.rain = RainEnvelope(envelope.source)
+            element = branch.get_by_name('drops')
+            rain = RainEnvelope(Envelope(element, GstController).source)
+
+            def schedule_drops(_pad, info):
+                buffer = info.get_buffer()
+                rain.extend(buffer.pts, buffer.pts + buffer.duration)
+                return Gst.PadProbeReturn.OK
+
+            element.get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, schedule_drops)
 
     def _tone(self, frequency, pan, GstController):
         self._branch(
-            f'audiotestsrc is-live=true samplesperbuffer=1920 wave=sine freq={frequency} volume=1 '
+            f'audiotestsrc samplesperbuffer=1920 wave=sine freq={frequency} volume=1 '
             '! audio/x-raw,format=F32LE,rate=48000,channels=1 '
             f'! audiopanorama method=simple panorama={pan} ! {STEREO}',
             0, TONE_AMPLITUDE, GstController)
@@ -215,7 +227,7 @@ class SoundGraph:
         common, side = math.sqrt(correlation), math.sqrt(1 - correlation)
         matrix = f'<<(float){common},(float){side},(float)0>,<(float){common},(float)0,(float){side}>>'
         self._branch(
-            'audiotestsrc is-live=true samplesperbuffer=1920 wave=gaussian-noise volume=1 '
+            'audiotestsrc samplesperbuffer=1920 wave=gaussian-noise volume=1 '
             '! audio/x-raw,format=F32LE,rate=48000,channels=3,channel-mask=(bitmask)0x0 '
             '! audiofirfilter name=filter '
             f'! audioconvert mix-matrix="{matrix}" ! {STEREO}'
@@ -226,15 +238,20 @@ class SoundGraph:
         Gst = self.Gst
         clock = self.pipeline.get_clock()
         now = max(0, clock.get_time() - self.pipeline.get_base_time()) if clock else 0
-        self.rain.extend(now)
         desired = (preset, volume, enabled, closing)
         if desired != self.last:
+            # Start all fades after the last block any preset has already mixed.
+            start = now
+            for mixer in self.preset_mixers:
+                valid, position = mixer.query_position(Gst.Format.TIME)
+                if valid:
+                    start = max(start, position + self.block_duration)
             duration = int((.08 if closing else 1.5) * Gst.SECOND)
             if self.last and enabled and self.last[2] and volume != self.last[1]:
                 duration = int(.05 * Gst.SECOND)
-            for i, gain, envelope in self.controls:
-                envelope.ramp(now, gain if i == preset else 0, int(1.5 * Gst.SECOND))
-            self.master.ramp(now, volume / 100 if enabled and not closing else 0, duration)
+            for i, fade in enumerate(self.fades):
+                fade.ramp(start, 1 if i == preset else 0, int(1.5 * Gst.SECOND))
+            self.master.ramp(start, volume / 100 if enabled and not closing else 0, duration)
             self.last = desired
         return now >= self.master.end and self.master.target == 0
 

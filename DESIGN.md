@@ -85,9 +85,10 @@ Python work. The small FIR design step uses libgstfft, already shipped with the
 base libraries; no replacement package, compiler or media asset is required.
 
 Noise spectra, stereo correlation and calibrated sine levels are preserved.
-Rain uses a statistical variance envelope for rounded Gaussian splashes, not the
-same random waveform. Control timelines retain one second of history because FIR
-buffers arrive behind the playback clock; switching preserves those pending fades.
+Rain uses a statistical variance envelope for rounded Gaussian splashes. The
+generators fill the output buffer before playback starts so the device can supply
+the playback clock. Preset fades run at the mixer, and each filtered rain buffer
+gets its drop envelope for its own sample timestamps.
 
 The runtime packages remain GTK3/PyGObject/Cairo, X11/Xi and GStreamer Base/Good.
 Gio handles notifications; desktop cache utilities are optional. Arch's
